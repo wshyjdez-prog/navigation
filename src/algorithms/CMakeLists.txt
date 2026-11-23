@@ -47,6 +47,11 @@ if(P1_ALGORITHMS_BUILD_ASTAR)
             CXX_EXTENSIONS OFF AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
         add_test(NAME member3-astar COMMAND p1_algorithms_astar_tests)
     endif()
+    # 4 号：开源路由算法性能基准（复用 3 号模型/校验/findRoute；对比 Boost.Graph 内多个开源算法）。
+    add_executable(p1_algorithms_route_bench benchmark/RouteAlgorithmBench.cpp)
+    target_link_libraries(p1_algorithms_route_bench PRIVATE p1_algorithms_astar Boost::headers)
+    set_target_properties(p1_algorithms_route_bench PROPERTIES
+        CXX_EXTENSIONS OFF AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
 endif()
 
 if(P1_ALGORITHMS_BUILD_QT_ADAPTER OR P1_ALGORITHMS_BUILD_FMM_ADAPTER)
