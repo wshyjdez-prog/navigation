@@ -32,6 +32,7 @@
 | 26 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 桌面对话、下载并校验开源语音依赖、本机代码编辑、本机 Hyper-V Ubuntu 24.04.5 虚拟机内构建/CTest、三种语音组合实测与 Navit 0.5.7 对照 | 第三次作业 LinuxVoiceAdapter：C ABI/FFI、Piper+Vosk 本地中文 TTS/ASR、语音页与导航桥接、麦克风权限与离线资源分发 |
 | 27 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 桌面对话、本机代码编辑、统一基线 Ubuntu 24.04.5 虚拟机内构建/CTest、两种组合与旧实现在湖北数据上实测 | 路网建模改用开源算法：Boost.Graph CSR + Boost.Geometry R*-tree/投影，选 A 并清理 B |
 | 28 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 桌面对话、本机代码编辑、编译外部 FMM 19ef34e、统一基线 Ubuntu 24.04.5 虚拟机内构建/CTest、湖北真实数据匹配实测 | 地图右键设为轨迹点、导出轨迹点、进行地图匹配 |
+| 29 | 4 | WorkBuddy 桌面应用 | GLM-5.3-Flash | Agent 模式对话、代码/测试编写、VirtualBox SSH 驱动虚拟机 git/CMake/Ninja/CTest | 第三次作业：导航状态机五态转换、偏航去抖、重算去重、GeoClue2 定位适配与全量验证；12-01 基于新 main 复验 |
 
 ## 1. AI使用详情
 
@@ -1609,3 +1610,43 @@ AI回答：
 是否采用，以及原因：已实现于本机工作区（分支 `codex/member-1/road-model-open-source`，未提交）；采用原因待用户自己填写。
 
 对本组的实际价值：地图上可以直接右键设轨迹点、导出 CSV，并用真实 FMM/HMM 做地图匹配；超出已加载区域的点会自动加载道路；`map.track` 与 design.md 一致。新增测试 `trackPointsExportAndMatch` 与可选真实验收 `realTrackMatching`，根 CTest 23/23；湖北 6/6 成功、偏离中位 0 m。限制：单次匹配约 47 s、峰值约 1.5 GiB（UBODT 预计算）；Navit 不适用 / 受阻（NAVIT-20261127-1-track-matching-01）；需 3 号评审性能改进。
+
+### 对话 29：第三次作业导航状态机（五态转换、偏航/重算、GeoClue2 定位适配）
+
+对话编号：29（4 号；记录 ID：`20261126-member4-state-machine-01`）
+
+日期：2026-11-26（Asia/Shanghai）。
+
+场景：第三次作业 4 号模块（project.md 分工"LocationAdapter/GeoClue2、定位权限；状态机/偏航/到达；暂停/加速/回放；G6 预联调"）。转换表与偏航策略第 1 次已定案（候选 2），本轮照表实现并补定契约标注"尚未确定"的阈值（到达半径/定位丢失时长/精度阈值/回归判定），见 `DEC-20261126-4-state-machine-01`。
+
+工具：WorkBuddy 桌面应用（Agent 模式）；SSH 驱动虚拟机（Ubuntu 24.04.4 / Qt 6.4.2 / G++ 13.3.0 / CMake 3.28.3 / Ninja）内 git bundle 克隆、CMake、Ninja、CTest。
+
+提示词：
+
+```text
+开始第三次作业。仔细阅读项目要求
+```
+
+AI回答：
+
+> 已细读契约：第⑤节转换表（Idle/Planning/Navigating/OffRoute/Arrived 五态逐条处置）与第⑥节偏航策略（>15 m 且 ≥3 s 至少 3 连续帧判偏航；重算最小间隔 10 s；在途 requestId 未回流不发新请求；间隔按定位样本时间戳）。交付：NavigationStateMachine（正式 NavigationController 实现，requestId 控制器侧单调生成、陈旧结果丢弃、stop 后静默、引导沿 alongRouteDistanceM 推进、剩余距离/时长推算、到达判定）、OffRouteDetector（偏航/回归双方向去抖，暂停冻结）、GeoClue2LocationSource（src/pal/linux/location，system bus 异步对接 GetClient→Start→LocationUpdated，权限拒绝/服务不可用可验证，Qt6::DBus 不可用自动跳过）、30 例测试（navigation-state）逐条覆盖转换表与策略、模拟导航演示（navigation-state-demo）。
+>
+> 补定阈值决策（DEC-20261126-4-state-machine-01，AI 按第 3/7 节展示候选后由阈值依据推荐）：
+>
+> - 到达半径 25 m（候选 10/25/50）；定位丢失 30 s 中止（候选 10/30/60）；精度 >50 m 不参与判定；回归判定对称候选 2（≤15 m 持续 ≥3 s 回归，不发重算）；暂停冻结偏航计时。
+>
+> 我的理解：待用户自己填写。
+>
+> 是否采用，以及原因：转换表与偏航/重算策略为契约既定，照抄编码无可选空间；补定阈值以 GNSS 噪声量级（水平精度典型 5–10 m）为依据推荐并采纳；回归判定选对称方案以避免偏航抖动触发无谓重算。
+>
+> 验证（2026-11-26：虚拟机全新克隆 main@3091c8b + 本轮提交）：
+>
+> - 构建：`cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug && cmake --build build -j2`，0 错误 0 警告（4 号部分；构建依赖补装 libpulse-dev 并执行 `tools/fetch-voice-deps.sh` 准备 1 号语音依赖，均为 1 号模块所需）。
+> - 全量 CTest：25/25 全绿（含新增 navigation-state 30 例、navigation-state-demo、navigation-geoclue2；基线 navigation-location/integration/planner-demo/contracts/fixtures 与三号、五号、一号各测试不受影响）。
+> - 演示输出要点：后台规划（30 ms 注入延迟）期间主线程无阻塞；偏航 4 帧（>15 m 持续 3 s）确认后立即自动重算；重算结果回流回 Navigating（视为回归）；最后一帧剩余 20 m ≤ 25 m 判到达；stop() 后零回调。
+>
+> 验证补充（2026-12-01：基于新 main @ 3d2b513 复验，含 1 号 roadmodel 开源化改动）：
+>
+> - rebase 后全新构建 0 错误；全量 CTest 全绿（详见 project.md 2026-12-01 记录）；状态机与 roadmodel 开源化改动无接口冲突。
+>
+> 已知缺口（如实）：GeoClue2 真实取位在无 GPS 的虚拟机不可达，仅验证失败路径（Unavailable/PermissionDenied），真实定位属第 4 次真机联调；1 号语音桥接尚未接入本状态机实测。

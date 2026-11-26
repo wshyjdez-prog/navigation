@@ -9,12 +9,16 @@ add_library(p1_navigation STATIC
     FixedTrackLoader.cpp
     AsyncPlannerBridge.cpp
     StubRoutePlanner.cpp
+    NavigationStateMachine.cpp
     # 含 Q_OBJECT 的公共契约头不在本目录，须显式列出才会被 AUTOMOC 处理并链接进本库。
     "${CMAKE_SOURCE_DIR}/include/contracts/LocationSource.h"
     # 导航控制器契约（含 Q_OBJECT），同样须显式列出；NavigationTypes.h 无 Q_OBJECT，无需列出。
     "${CMAKE_SOURCE_DIR}/include/contracts/NavigationController.h"
     # 对接层验证用最小控制器桩（Q_OBJECT，非第 3 次状态机，仅供演示与集成测试）。
-    RecordingController.h)
+    RecordingController.h
+    # 第 3 次作业：正式状态机与偏航去抖器（均含 Q_OBJECT）。
+    NavigationStateMachine.h
+    OffRouteDetector.h)
 # 子目录中相对路径 src 会解析为 src/navigation/src，故使用绝对路径。
 target_include_directories(p1_navigation PUBLIC
     "${CMAKE_SOURCE_DIR}/src"
@@ -65,6 +69,26 @@ target_compile_options(p1-navigation-integration-tests PRIVATE
     "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
 add_test(NAME navigation-integration COMMAND p1-navigation-integration-tests)
 set_tests_properties(navigation-integration PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# ── 4 号第 3 次作业：导航状态机（正式 NavigationController 实现）────────────────
+# 偏航判定/重算去重/到达/定位丢失/权限拒绝——转换表与策略逐条实现，测试逐条覆盖。
+qt_add_executable(p1-nav-state-demo demo/NavigationStateDemo.cpp)
+target_link_libraries(p1-nav-state-demo PRIVATE p1_navigation)
+target_compile_options(p1-nav-state-demo PRIVATE
+    "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
+    "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+add_test(NAME navigation-state-demo COMMAND p1-nav-state-demo)
+set_tests_properties(navigation-state-demo PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+if(BUILD_TESTING)
+    qt_add_executable(p1-navigation-state-tests tests/NavigationStateMachineTests.cpp)
+    target_link_libraries(p1-navigation-state-tests PRIVATE p1_navigation Qt6::Test)
+    target_compile_options(p1-navigation-state-tests PRIVATE
+        "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
+        "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+    add_test(NAME navigation-state COMMAND p1-navigation-state-tests)
+    set_tests_properties(navigation-state PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
 
 # ── 4 号：3 号真实 A* 规划器对接（P1_NAVIGATION_REAL_PLANNER=ON 时参与构建）──
 # 契约既定策略（DEC-20261101-4-planner-bridge-interface-01）：AsyncPlannerBridge 与控制器零改动，

@@ -15,6 +15,8 @@ add_subdirectory(src/data/osmx)
 add_subdirectory(src/pal/linux/renderer)
 # 1 号：LinuxVoiceAdapter（libp1_voice.so，C ABI/FFI）。
 add_subdirectory(src/pal/linux/voice)
+# 4 号：GeoClue2 定位适配器（LocationAdapter，Qt6::DBus 不可用时自动跳过）。
+add_subdirectory(src/pal/linux/location)
 
 add_library(p1_ui_common STATIC
     src/ui/common/Theme.cpp
