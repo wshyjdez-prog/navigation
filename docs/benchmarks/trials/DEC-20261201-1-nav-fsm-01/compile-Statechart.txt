@@ -1,0 +1,4 @@
+1.64 s 286696 KB
+1.63 s 286604 KB
+1.63 s 286696 KB
+  91759	   4608	    336	  96703	  179bf	/tmp/claude-1000/-home-abt--claude-spares-spare-Q7QRDL/e5ea64b9-bb6f-43d3-9786-59c170884b17/scratchpad/Statechart.o

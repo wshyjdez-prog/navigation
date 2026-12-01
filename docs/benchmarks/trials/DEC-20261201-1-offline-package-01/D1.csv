@@ -1,0 +1,3 @@
+scenario,files,payload_bytes,install_median_ms,install_max_ms,verify_median_ms,verify_max_ms,update_median_ms,update_max_ms,remove_median_ms,remove_max_ms,disk_after_install_bytes,disk_after_update_bytes,runs
+large-64MiB,1,67108864,677.3,680.9,328.9,333.3,n/a,n/a,1.3,1.4,67109337,n/a,5
+many-2000x4KiB,2000,8192000,180.1,183.8,69.9,71.0,191.9,194.1,12.8,13.1,8700110,8700110,5

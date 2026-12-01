@@ -34,19 +34,16 @@ namespace {
 // 与演示程序一致：样例图米制原点 → WGS84 投影原点 (60°N, 116°E)。
 constexpr double kOriginLatDeg = 60.0;
 constexpr double kOriginLonDeg = 116.0;
-constexpr double kMetresPerDegLat = 111320.0;
-const double kMetresPerDegLon = kMetresPerDegLat * std::cos(qDegreesToRadians(kOriginLatDeg));
 
 GeoProjector makeProjector() {
-    return GeoProjector(kOriginLatDeg, kOriginLonDeg, kMetresPerDegLat, kMetresPerDegLon);
+    return GeoProjector(kOriginLatDeg, kOriginLonDeg);
 }
 
 p1::contracts::GeoCoordinate nodeCoordinate(double xM, double yM) {
-    p1::contracts::GeoCoordinate c;
-    c.crs = p1::contracts::CoordinateSystem::WGS84;
-    c.latitudeDeg = kOriginLatDeg + yM / kMetresPerDegLat;
-    c.longitudeDeg = kOriginLonDeg + xM / kMetresPerDegLon;
-    return c;
+    // 由投影器的逆变换生成节点 WGS84 坐标，正逆同源，往返误差远小于 1e-6 m 吸附容差。
+    const auto c = makeProjector().inverse({xM, yM});
+    Q_ASSERT(c.has_value());
+    return *c;
 }
 
 p1::contracts::RoutePlanRequest makeRequest(std::uint64_t requestId,
@@ -104,8 +101,10 @@ private slots:
         for (const auto& [x, y] : nodes) {
             const auto point = projector(nodeCoordinate(x, y));
             QVERIFY(point.has_value());
-            QVERIFY(std::fabs(point->x_m - x) < 1e-9);
-            QVERIFY(std::fabs(point->y_m - y) < 1e-9);
+            // 横轴墨卡托级数实现往返误差约 1e-9 m 量级（Boost.Geometry 与 GeographicLib 试验实测
+            // ≤4e-9 m）；取 1e-7 m，仍比 locateNode 的 1e-6 m 吸附容差小一个数量级。
+            QVERIFY(std::fabs(point->x_m - x) < 1e-7);
+            QVERIFY(std::fabs(point->y_m - y) < 1e-7);
         }
         // 非法输入：非 WGS84 坐标系（契约枚举仅 WGS84/GCJ02/BD09）、NaN/Inf → nullopt
         //（交由 3 号按 InvalidNode 处理）。

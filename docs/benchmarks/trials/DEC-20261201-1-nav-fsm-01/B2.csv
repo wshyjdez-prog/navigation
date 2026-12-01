@@ -1,0 +1,13 @@
+backend: B2 Boost.Statechart
+nav_events,2000000
+nav_ns_per_event_median,14.95
+nav_ns_per_event_p95,19.04
+nav_events_per_s,66874423
+nav_accepted_per_cycle,8 (expect 8)
+debounce_samples,2000000
+debounce_ns_per_feed_mean,8.08
+debounce_feed_sampled_p95_ns,44
+debounce_feeds_per_s,123798382
+debounce_off_confirmed,59050
+debounce_back_confirmed,59050
+debounce_mismatch_vs_baseline,0

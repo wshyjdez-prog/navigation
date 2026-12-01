@@ -1,6 +1,7 @@
 #pragma once
 #include "contracts/NavigationController.h"
 #include "fmm/FmmClient.h"
+#include "progress/RouteProgress.h"
 #include <QElapsedTimer>
 #include <functional>
 #include <optional>
@@ -17,13 +18,11 @@ struct FmmMatchDetails {
     FmmResult batch;
 };
 
-struct RouteProgress {
-    double distanceM{};
-    double alongM{};
-};
-
-std::optional<RouteProgress> measureRouteProgress(
-    const std::vector<model::MetricPoint>& route, FmmPoint point);
+// Route deviation/along-route distance: Boost.Geometry, see progress/RouteProgress.h.
+inline std::optional<RouteProgress> measureRouteProgress(
+    const std::vector<model::MetricPoint>& route, FmmPoint point) {
+    return measureRouteProgress(route, point.x, point.y);
+}
 
 class FmmMapMatcher final : public contracts::MapMatcher {
     Q_OBJECT
@@ -58,6 +57,7 @@ private:
     std::optional<QString> routeId_;
     QString referenceId_;
     std::shared_ptr<const std::vector<model::MetricPoint>> referenceGeometry_;
+    std::shared_ptr<const RouteProgressIndex> referenceIndex_;  // built once per reference route
     std::uint64_t latestId_{};
     std::optional<std::uint64_t> lastSeq_;
     std::map<std::uint64_t, FmmCancellation> pending_;

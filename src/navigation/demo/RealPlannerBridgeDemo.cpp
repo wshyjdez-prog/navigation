@@ -43,22 +43,17 @@ namespace {
 // 样例图定义于米制原点 (0,0)；投影原点取北京附近纬度带作演示。
 constexpr double kOriginLatDeg = 60.0;
 constexpr double kOriginLonDeg = 116.0;
-constexpr double kMetresPerDegLat = 111320.0;
-// 与纬度 60° 带一致的东西向比例（同值参与正逆两个方向，保证往返确定性）。
-const double kMetresPerDegLon =
-    kMetresPerDegLat * std::cos(qDegreesToRadians(kOriginLatDeg));
 
 GeoProjector makeProjector() {
-    return GeoProjector(kOriginLatDeg, kOriginLonDeg, kMetresPerDegLat, kMetresPerDegLon);
+    return GeoProjector(kOriginLatDeg, kOriginLonDeg);
 }
 
-// 把样例图节点坐标逆投影为 WGS84（演示输入构造；误差 ~1e-13 m，可被 1e-6 m 容差吸附）。
+// 把样例图节点坐标逆投影为 WGS84（演示输入构造）。
 p1::contracts::GeoCoordinate nodeCoordinate(double xM, double yM) {
-    p1::contracts::GeoCoordinate c;
-    c.crs = p1::contracts::CoordinateSystem::WGS84;
-    c.latitudeDeg = kOriginLatDeg + yM / kMetresPerDegLat;
-    c.longitudeDeg = kOriginLonDeg + xM / kMetresPerDegLon;
-    return c;
+    // 由投影器的逆变换生成节点 WGS84 坐标，正逆同源，往返误差远小于 1e-6 m 吸附容差。
+    const auto c = makeProjector().inverse({xM, yM});
+    Q_ASSERT(c.has_value());
+    return *c;
 }
 
 // dataVersion 必须与图的 metadata.version 完全一致（3 号 requestRoute 硬性校验），

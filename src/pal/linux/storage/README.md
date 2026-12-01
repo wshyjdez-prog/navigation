@@ -44,7 +44,7 @@ QT_QPA_PLATFORM=offscreen ctest --test-dir build -R storage-adapter --output-on-
 cmake --install build --prefix /tmp/p1-install   # 离线包安装到 share/p1-navigation/offline
 ```
 
-依赖：Qt6::Core、系统 SQLite3（项目已有依赖）；不新增 Qt SQL 插件。
+依赖：Qt6::Core、系统 SQLite3（项目已有依赖）、libarchive（`sudo apt install -y libarchive-dev`，安装暂存，2026-12-01 起）；不新增 Qt SQL 插件。
 
 ## 目录
 
@@ -55,6 +55,7 @@ cmake --install build --prefix /tmp/p1-install   # 离线包安装到 share/p1-n
 | `OfflinePackageStore.h/.cpp` | 包目录扫描、读取、安装/替换、删除、校验 |
 | `UserDataStore.h/.cpp` | 偏好/收藏/历史 CRUD |
 | `SqliteDatabase.h/.cpp` | SQLite 封装（事务、schema、完整性） |
+| `PackageBackend.h/.cpp` | 安装暂存：libarchive 安全写入 + 清单长度/SHA-256 校验 |
 | `StorageIo.h/.cpp` | 流式哈希/复制、原子发布、路径安全 |
 | `StoragePaths.h/.cpp` | 数据目录与 bundled 搜索顺序 |
 | `tools/StorageCli.cpp` | 诊断/建包/安装/基准 |

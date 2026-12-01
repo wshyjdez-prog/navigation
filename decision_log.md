@@ -34,6 +34,233 @@
 | `DEC-20261111-1-osm-feature-import-01` | 标准 OSM 要素导入（POI/道路/面）/ 1 授权，主责 2 | 用户指定单方案；未做 2–3 种试验对比，也未选择“忽略”，待用户确认是否补做 | 不适用 | libosmium 两遍读取 + Assembler 组面 + SQLite schema 2 | project.md 2026-11-11 记录；ai_log 对话 18；NAVIT-20261111-1-osm-feature-import-01 |
 | `DEC-20261123-1-voice-backend-01` | LinuxVoiceAdapter 本地 TTS/ASR 后端 / 1（X09：G10 无接口，按组员要求用开源代替） | 已完成（清理与复验完成；真人语音/扬声器、Navit espeak-ng 命令行待补测） | A espeak-ng+Vosk、B speech-dispatcher+Vosk、C Piper+whisper.cpp（三种全选） | D Piper+Vosk（由 C 的 TTS 与 A/B 的 ASR 组成，组员明确选择）；espeak-ng、speech-dispatcher、whisper.cpp 已清理 | project.md 2026-11-23 语音记录；ai_log 对话 26；NAVIT-20261123-1-voice-01 |
 | `DEC-20261126-1-road-model-01` | 路网建模（投影/边长、有向图、吸附索引、行车子图）开源化 / 1 授权，主责 3，影响 2、4 | 已完成（Navit 对标受阻待补） | A Boost 一体、B Boost+GeographicLib | A；B、试验开关与试验目标已清理 | project.md 2026-11-26 路网建模记录；NAVIT-20261126-1-road-model-01 |
+| `DEC-20261201-1-route-progress-01` | 偏航距离/沿线里程（3 号 `measureRouteProgress`/`projectOnEdge`）开源化 / 1 授权，主责 3，影响 4 | 已完成（Navit 对标受阻待补） | A1 BG closest_points 线性、A2 BG R*-tree 最近段 | A2；A1 已清理 | `NAVIT-20261201-1-open-source-swap-01`、AI 日志 34 |
+| `DEC-20261201-1-nav-fsm-01` | 导航五态与偏航去抖（4 号 `NavigationStateMachine`/`OffRouteDetector`）开源化 / 1 授权，主责 4 | 已完成（Navit 对标受阻/不适用） | B1 Boost.MSM、B2 Boost.Statechart | B1；B2 已清理 | `NAVIT-20261201-1-open-source-swap-01`、AI 日志 34 |
+| `DEC-20261201-1-geo-projector-01` | 规划对接投影（4 号 `GeoProjector`）开源化 / 1 授权，主责 4，对接 3 | 已完成（Navit 不可比） | C1 Boost.Geometry srs tmerc、C2 GeographicLib TransverseMercator | C1；C2 已清理 | `NAVIT-20261201-1-open-source-swap-01`、AI 日志 34 |
+| `DEC-20261201-1-offline-package-01` | 离线包安装暂存（2 号 StorageAdapter）开源化 / 1 授权，主责 2；X07 未替代 | 已完成（Navit 不适用） | D1 libarchive、D2 OSTree | D1；D2 已清理 | `NAVIT-20261201-1-open-source-swap-01`、AI 日志 34 |
+
+### DEC-20261201-1-route-progress-01：偏航距离/沿线里程改用开源几何
+
+#### 1. 背景与约束
+
+- 发起：2026-12-01（Asia/Shanghai），组员 1（对话中确认“1 号”）。状态：**已完成**（Navit 对标受阻待补）。跨模块：主责 3 号（`src/algorithms/qt/FmmMapMatcher.cpp`、`src/app/NavigationWorkflowLive.cpp`），结果供 4 号状态机使用（`MapMatchResult::distanceToRouteM/alongRouteDistanceM`）。
+- 任务原文：“对第三次作业进行集成，若是涉及对外接口的部分并且其他组员又没有使用其他组或开源算法的情况，就将相应模块换成开源算法实现。”范围选择原文：“3号 偏航/沿线距离,4号 导航状态机,4号 GeoProjector 投影,2号 离线包校验/安装”。
+- 被替换：`measureRouteProgress`（点到折线最近点、累计里程）与 `projectOnEdge`（点到入边投影）均为手写向量投影。FMM（Apache-2.0）与 Boost A* 已是开源，不改。
+- 跨组接口：X04/X05（G4/G5 算法来源，未交付）；本次不接外部组，不改 `MapMatchResult`/`MapMatcher` 公共契约。
+- 基线：本地 main `2509995`（含第三次作业五人合并），试验分支 `codex/member-1/assignment3-open-source`。
+
+#### 2. 全部候选与第一次选择
+
+| 组合 | 算法+数据结构+依赖 | 预期利弊（展示时，非实测） | 入选 |
+| --- | --- | --- | --- |
+| A1 | Boost.Geometry `closest_points`/`length`/`distance` 逐段线性扫描 + 累计里程；米制沿用 RoadModel tmerc | 改动最小，长路线 O(n) | 是 |
+| A2 | Boost.Geometry `rtree<segment, rstar<16>>`（每条路线建一次）+ `nearest` + 前缀里程，候选段再用 `closest_points` 精算、并列取最早段 | 长路线查询快；需按路线缓存索引 | 是 |
+| A3 | Boost.Geometry geographic 策略直接在 WGS84 上求点到线距离 | 免投影；沿线里程另算、较慢 | 否 |
+
+- 同时展示“忽略：仅本次跳过方案对比规则”。组员 1 于 2026-12-01 选择：“A1 BG closest_points,A2 BG R*-tree 最近段”。
+
+#### 3. 实现范围与实测方法
+
+- 公共：`src/algorithms/progress/RouteProgress.h`（`RouteProgressIndex`、`buildRouteProgressIndex`、`measureRouteProgress`）、`SegmentProjection.h`（Boost.Geometry 单段投影；按段长缩放，避免 1e-180 m 短段平方下溢）。A1 `progress/RouteProgressLinear.cpp`，A2 `progress/RouteProgressRtree.cpp`；CMake 缓存变量 `P1_ROUTE_PROGRESS=A1|A2`（库 `p1_algorithms_progress`）。`FmmMapMatcher` 在 `setReferenceRoute` 时建一次索引；`projectOnEdge` 改用 `SegmentProjection.h`（两方案共用）。
+- 试验专属：`tools/trials/RouteProgressBench.cpp`、选项 `P1_ROUTE_PROGRESS_TRIALS`（`p1-route-progress-bench-A1/A2`）。
+- 环境（四项共用）：Ubuntu 24.04.5 LTS（内核 7.0.0-44，本机 Ubuntu 桌面，非统一 VM）、i7-13620H 8 线程、9.7 GiB 内存；GCC 13.3.0、CMake 3.28.3、Ninja、Qt 6.4.2、Boost 1.83.0、GeographicLib 2.3；CMake Release，基准单线程，桌面空闲。构建目录在 scratchpad（不入库）。
+- 数据：合成米制路线（随机游走，步长 10 m，转角 ±0.6 rad，种子 20261201+顶点数），200/2000/20000 顶点；每规模 5000 个查询点（随机顶点 ±60 m）。正确性基准为替换前的手写实现（嵌入基准程序），沿线差 >1e-6 m 记为不一致。
+- 计时：每查询单独计时，1 轮预热 + 5 轮正式（每规模 25000 样本），报告中位数/P95；建索引 1+5 次取中位；峰值内存用 `/usr/bin/time -v`。原始输出：`docs/benchmarks/trials/DEC-20261201-1-route-progress-01/`。
+- Navit：0.5.7 仅有二进制（`/home/abt/navit/bin/navit`），无源码与可注入计时点，`tracking`/`route` 内部点到路线投影无法同口径计时，受阻。报告 `NAVIT-20261201-1-open-source-swap-01`。
+
+#### 4. 实测指标与已有模块契合度
+
+| 组合 | 正确性 | 20000 顶点查询中位/P95（µs） | 2000 顶点 | 200 顶点 | 建索引（20000 顶点，ms） | 峰值 RSS | 吞吐（20000 顶点） |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A1 | 3×5000 查询与原实现 0 不一致，最大差 2.3e-13 m；`member3-live-geometry`/`-fmm`/`-fix-regressions`、`business-workflow`、FMM 适配/官方样例 6/6 | 219.7 / 244.8 | 21.5 / 24.8 | 2.01 / 2.24 | 0.063（仅复制） | 5.1 MiB | 约 4.4 千次/s |
+| A2 | 同上 0 不一致，最大差 2.3e-13 m；同 6/6 | 1.83 / 3.38 | 1.21 / 2.08 | 0.72 / 1.27 | 1.57 | 9.0 MiB | 约 46.9 万次/s |
+
+| 组合 | 回归 | 适配改动 | 线程/资源 | 依赖 | 契合度 |
+| --- | --- | --- | --- | --- | --- |
+| A1 | 6/6（含真实 FMM 连续导航） | `FmmMapMatcher` 建索引、`projectOnEdge` 改用共享投影；公共契约不变 | 索引不可变，经 shared_ptr 交给 worker | Boost.Geometry（已有） | 高：零新依赖、零契约改动 |
+| A2 | 6/6 | 同 A1 | 同 A1，额外持有 R 树 | 同 A1 | 高 |
+
+- 结论：两者结果一致；FMM 每窗口为秒级，进度计算在两种实现下都可忽略，A2 只在长路线高频查询时有明显优势（约 120 倍），代价为建树 1.6 ms 与约 4 MiB 内存。AI 推荐 **A2**（长距离导航 1 Hz 持续查询更稳）；若重视最简实现可选 A1。
+- 展示给组员：2026-12-01（同一对话，以对照数据发问）。
+
+#### 5. 最终确认
+
+- 选定：**A2 Boost.Geometry R*-tree**。组员 1，2026-12-01，确认原文：“A2 R*-tree (Recommended)”。
+- 理由：与 A1 结果一致，长路线查询快约 120 倍；建树成本只在设置参考路线时付一次。
+
+#### 6. 清理与复验
+
+- 保留：`src/algorithms/progress/RouteProgress.{h,cpp}`（原 `RouteProgressRtree.cpp` 改名）、`SegmentProjection.h`、`p1_algorithms_progress` 库、`FmmMapMatcher` 索引缓存、`projectOnEdge` 改用共享投影、`FmmMapMatcher.h` 中兼容旧签名的 `measureRouteProgress(route, FmmPoint)`。
+- 删除：`src/algorithms/progress/RouteProgressLinear.cpp`（A1）、`P1_ROUTE_PROGRESS` 与 `P1_ROUTE_PROGRESS_TRIALS` 及 `p1-route-progress-bench-A1/A2`、`tools/trials/RouteProgressBench.cpp`、`routeProgressStrategy()`。保留 `docs/benchmarks/trials/DEC-20261201-1-route-progress-01/` 原始输出。
+- 清理后验证（2026-12-01）：根工程 Release 全新配置构建 0 错误；根 CTest 29 项连续 4 次并行运行，3 次 29/29，第 1 次 `voice-bridge` 失败 1 次（真实 Piper 播报 + 墙钟超时；该测试只用 `NavigationController` 契约，不链接本次改动的状态机/投影；单独复跑与随后 3 次全量均通过，失败输出未保存，原因未确认）；带真实 FMM 的构建中 `member3*`/`navigation*`/`business-workflow` 22/22；Debug 构建 `navigation-state`/`-state-demo`/`-integration`/`-real-planner`/`-real-planner-demo` 5/5。残留检查：仓库内已无 `P1_ROUTE_PROGRESS`/`P1_NAV_FSM`/`P1_GEO_PROJECTOR` 开关、`tools/trials/`、未选实现文件或 GeographicLib/Statechart 引用（试验原始数据中的文件名除外）。
+- 性能：清理只删除未选实现与 `routeProgressStrategy()`/`fsmBackend()` 名称函数，正式实现代码路径未变，沿用第 4 节试验数据（基准程序已删除，未在清理后重跑）。
+- 未提交：分支 `codex/member-1/assignment3-open-source`；`project.md` 2026-12-01 记录、AI 日志 34。
+
+### DEC-20261201-1-nav-fsm-01：导航五态与偏航去抖改用开源状态机库
+
+#### 1. 背景与约束
+
+- 发起：2026-12-01，组员 1。状态：**已完成**（Navit 对标受阻/不适用）。跨模块：主责 4 号（`NavigationStateMachine`、`OffRouteDetector`）；X06（G6）契约不变——转换表、阈值（`DEC-20261028-4-offroute-reroute-01`、`DEC-20261126-4-state-machine-01`）与事件/错误语义全部保持。
+- 任务与范围原文同 `DEC-20261201-1-route-progress-01`。被替换：手写 `status_` 赋值 + `switch` 的阶段推进，以及 `OffRouteDetector` 的四阶段 `switch`。陈旧 requestId 判定、事件发射、重算去重等业务规则仍在 `NavigationStateMachine`。
+
+#### 2. 全部候选与第一次选择
+
+| 组合 | 方案 | 预期利弊 | 入选 |
+| --- | --- | --- | --- |
+| B1 | Boost.MSM（functor 前端 `Row<>` 转换表，`no_transition` 拒绝非法事件，guard/action 实现 3 帧+3 秒去抖） | header-only、同步、快；编译较重 | 是 |
+| B2 | Boost.Statechart（`sc::state`/`transition`/`custom_reaction`，`unconsumed_event` 拒绝） | UML 风格易读；状态对象堆分配，较慢 | 是 |
+| B3 | Qt State Machine（`qt6-scxml-dev`） | 需安装；事件经事件循环异步，现有同步断言测试须改 | 否 |
+
+- 组员 1 于 2026-12-01 选择：“B1 Boost.MSM,B2 Boost.Statechart”。
+
+#### 3. 实现范围与实测方法
+
+- 公共接口 `src/navigation/fsm/NavigationFsm.h`（转换表注释即契约第 ⑤/⑥ 节）：`NavigationFsm::process(NavEvent)`、`OffRouteFsm::feed(Deviation, timestampMs)`。B1 `fsm/NavigationFsmMsm.cpp`、B2 `fsm/NavigationFsmStatechart.cpp`；CMake `P1_NAV_FSM=B1|B2`。`NavigationStateMachine` 用 `transition()`（表中缺行时 `Q_ASSERT`）代替直接赋值；`OffRouteDetector` 只把偏离量映射为 Over/Within/NoEvidence。
+- 试验专属：`tools/trials/NavFsmBench.cpp`、选项 `P1_NAV_FSM_TRIALS`。
+- 环境（四项共用）：Ubuntu 24.04.5 LTS（内核 7.0.0-44，本机 Ubuntu 桌面，非统一 VM）、i7-13620H 8 线程、9.7 GiB 内存；GCC 13.3.0、CMake 3.28.3、Ninja、Qt 6.4.2、Boost 1.83.0、GeographicLib 2.3；CMake Release，基准单线程，桌面空闲。构建目录在 scratchpad（不入库）。
+- 正确性：两种后端各跑导航相关 16 项 CTest（Release），以及 `navigation-state`/`-state-demo`/`-integration` Debug（启用 `Q_ASSERT`）；去抖与原手写实现（嵌入基准）在 200 万个种子 20261201 的 1 Hz 随机样本（含 3% 无证据、偶发 2–3 s 断档）上逐帧比对。
+- 计时：导航表每轮 10 个事件（8 合法 + 2 非法），500 轮一批，20 批预热 + 400 批正式；去抖 200 万次 feed 求均值，每 1000 次抽样单次耗时求 P95。编译：`g++-13 -O2 -std=c++17 -c` 单文件 3 次。原始输出：`docs/benchmarks/trials/DEC-20261201-1-nav-fsm-01/`。
+- Navit：`navigation.c` 无可对应的公开状态机，且仅有二进制无源码，受阻/不可比。报告 `NAVIT-20261201-1-open-source-swap-01`。
+
+#### 4. 实测指标与已有模块契合度
+
+| 组合 | 正确性 | 导航事件中位/P95（ns/事件） | 吞吐 | 去抖均值（ns/feed）/抽样 P95 | 去抖与原实现差异 | 单文件编译（s / 峰值内存） | 目标文件 text | 峰值 RSS |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| B1 | Release 16/16，Debug 3/3 | 4.26 / 4.54 | 约 2.35 亿/s | 5.29 / 33 | 0 / 2,000,000 | 2.79 / 538 MiB | 61,344 B | 8.2 MiB |
+| B2 | Release 16/16，Debug 3/3 | 14.95 / 19.04 | 约 0.67 亿/s | 8.08 / 44 | 0 / 2,000,000 | 1.64 / 280 MiB | 91,759 B | 8.1 MiB |
+
+| 组合 | 回归 | 适配改动 | 线程/资源 | 依赖 | 契合度 |
+| --- | --- | --- | --- | --- | --- |
+| B1 | 16/16 + Debug 3/3 | `NavigationStateMachine.{h,cpp}`、`OffRouteDetector.h`；公共契约、信号与测试零改动 | 控制器线程内同步，pimpl 隔离模板 | Boost（已有） | 高 |
+| B2 | 同 B1 | 同 B1 | 同 B1；每次转换堆分配状态对象 | 同 B1 | 高 |
+
+- 结论：两者行为一致；单次导航事件均为纳秒级，相对 1 Hz 定位可忽略。AI 推荐 **B1 Boost.MSM**（快约 3.5 倍、无运行时分配，转换表与契约表一一对应）；B2 编译更快、代码更接近 UML。
+- 展示给组员：2026-12-01（同一对话，以对照数据发问）。
+
+#### 5. 最终确认
+
+- 选定：**B1 Boost.MSM**。组员 1，2026-12-01，确认原文：“B1 Boost.MSM (Recommended)”。
+- 理由：与 B2 行为一致，事件处理快约 3.5 倍、无运行时分配，转换表与契约表一一对应；代价是单文件编译约 2.8 s。
+
+#### 6. 清理与复验
+
+- 保留：`src/navigation/fsm/NavigationFsm.{h,cpp}`（原 `NavigationFsmMsm.cpp` 改名）、`NavigationStateMachine.{h,cpp}` 的 `transition()`、`OffRouteDetector.h` 的事件映射、`p1_navigation` 对 Boost 头文件的私有依赖。
+- 删除：`src/navigation/fsm/NavigationFsmStatechart.cpp`（B2）、`P1_NAV_FSM` 与 `P1_NAV_FSM_TRIALS` 及 `p1-nav-fsm-bench-B1/B2`、`tools/trials/NavFsmBench.cpp`、`fsmBackend()`。保留 `docs/benchmarks/trials/DEC-20261201-1-nav-fsm-01/` 原始输出。
+- 清理后验证（2026-12-01）：根工程 Release 全新配置构建 0 错误；根 CTest 29 项连续 4 次并行运行，3 次 29/29，第 1 次 `voice-bridge` 失败 1 次（真实 Piper 播报 + 墙钟超时；该测试只用 `NavigationController` 契约，不链接本次改动的状态机/投影；单独复跑与随后 3 次全量均通过，失败输出未保存，原因未确认）；带真实 FMM 的构建中 `member3*`/`navigation*`/`business-workflow` 22/22；Debug 构建 `navigation-state`/`-state-demo`/`-integration`/`-real-planner`/`-real-planner-demo` 5/5。残留检查：仓库内已无 `P1_ROUTE_PROGRESS`/`P1_NAV_FSM`/`P1_GEO_PROJECTOR` 开关、`tools/trials/`、未选实现文件或 GeographicLib/Statechart 引用（试验原始数据中的文件名除外）。
+- 性能：清理只删除未选实现与 `routeProgressStrategy()`/`fsmBackend()` 名称函数，正式实现代码路径未变，沿用第 4 节试验数据（基准程序已删除，未在清理后重跑）。
+- 未提交：分支 `codex/member-1/assignment3-open-source`；`project.md` 2026-12-01 记录、AI 日志 34。
+
+### DEC-20261201-1-geo-projector-01：规划对接投影改用开源投影库
+
+#### 1. 背景与约束
+
+- 发起：2026-12-01，组员 1。状态：**已完成**（Navit 不可比）。跨模块：主责 4 号（`src/navigation/GeoProjector.h`），对接 3 号 `BoostRoutePlanner::CoordinateProjector`。现仅用于 RealPlannerBridge 测试/演示（样例路网）；生产路径已由 1 号 RoadModel 使用 Boost.Geometry tmerc。
+- 被替换：手写等距圆柱（`(lon-lon0)*mLon`）。新接口：`GeoProjector(originLat, originLon)` + `operator()` + `inverse()` + `definition()`，定义统一为原点处 WGS84 横轴墨卡托（k0=1），与 RoadModel 一致；测试/演示用 `inverse()` 生成节点坐标，不再手写逆公式。
+
+#### 2. 全部候选与第一次选择
+
+| 组合 | 方案 | 预期利弊 | 入选 |
+| --- | --- | --- | --- |
+| C1 | Boost.Geometry srs `tmerc`（PROJ 移植，header-only） | 与 RoadModel 同源、零新依赖 | 是 |
+| C2 | GeographicLib 2.3 `TransverseMercator`（Krüger 级数） | 精度高；新增链接依赖（本机已装） | 是 |
+| C3 | PROJ 9.4 | 需 proj.db 与线程上下文，分发重 | 否 |
+
+- 组员 1 于 2026-12-01 选择：“C1 Boost.Geometry srs,C2 GeographicLib”。
+
+#### 3. 实现范围与实测方法
+
+- 公共：`GeoProjector.h`；C1 `projector/GeoProjectorBoost.cpp`，C2 `projector/GeoProjectorGeographicLib.cpp`；库 `p1_geo_projector`，CMake `P1_GEO_PROJECTOR=C1|C2`。C1 用 `+a=6378137 +rf=298.257223563` 定义 WGS84（不查 Boost 静态椭球/单位表；否则测试在静态初始化期构造投影器时因初始化顺序抛 “unknown unit conversion id”）。
+- 测试调整：`projectorRoundTripAndRejection` 往返阈值 1e-9 m → 1e-7 m（原阈值针对手写公式 ~1e-13 m；两库实测 ≤4e-9 m，仍比 locateNode 1e-6 m 容差小一个数量级）。C1 在旧阈值下失败 1 项（y 误差 >1e-9 m），C2 在 5 个样例点上恰好通过。
+- 试验专属：`tools/trials/GeoProjectorBench.cpp`、选项 `P1_GEO_PROJECTOR_TRIALS`；参考值为 GeographicLib `TransverseMercatorExact`。
+- 环境（四项共用）：Ubuntu 24.04.5 LTS（内核 7.0.0-44，本机 Ubuntu 桌面，非统一 VM）、i7-13620H 8 线程、9.7 GiB 内存；GCC 13.3.0、CMake 3.28.3、Ninja、Qt 6.4.2、Boost 1.83.0、GeographicLib 2.3；CMake Release，基准单线程，桌面空闲。构建目录在 scratchpad（不入库）。
+- 数据：原点 (60°N,116°E) 与武汉 (30.5928°N,114.3055°E)；半径 100 m / 10 km / 100 km 内均匀随机米制点各 200000 个（种子 20261201），先 inverse 再 forward。计时每 50 次抽样一次（每组 4000 样本）。原始输出：`docs/benchmarks/trials/DEC-20261201-1-geo-projector-01/`。
+- Navit：其 `projection_mg`（球面墨卡托）与本组局部 tmerc 定义不同，且无源码计时点，不可比/受阻。报告 `NAVIT-20261201-1-open-source-swap-01`。
+
+#### 4. 实测指标与已有模块契合度
+
+| 组合 | 正确性 | 往返最大误差 | 与精确 TM 最大差 | forward 中位/P95（ns） | inverse 中位（ns） | 吞吐（forward） | 峰值 RSS |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| C1 | `navigation-real-planner` 与 demo 2/2（新阈值） | 3.6e-9 m | 9.2e-9 m | 109–112 / 112–118 | 129 | 约 900 万次/s | 13.8 MiB |
+| C2 | 2/2 | 4.0e-9 m | 8.5e-9 m | 286–291 / 306–315 | 351–358 | 约 345 万次/s | 13.2 MiB |
+
+| 组合 | 回归 | 适配改动 | 线程/资源 | 依赖 | 契合度 |
+| --- | --- | --- | --- | --- | --- |
+| C1 | 2/2 | 构造函数改为仅原点；测试/演示改用 `inverse()`；阈值 1e-7 m | 不可变 Impl 经 shared_ptr 共享，可并发 | Boost（已有） | 高：与 RoadModel 同库同定义 |
+| C2 | 2/2 | 同 C1 | 同 C1 | 新增 libGeographicLib 链接（统一基线外，需登记） | 中 |
+
+- 结论：两者精度同级（纳米级），C1 快约 2.6 倍且无新依赖。AI 推荐 **C1**。
+- 展示给组员：2026-12-01（同一对话，以对照数据发问）。
+
+#### 5. 最终确认
+
+- 选定：**C1 Boost.Geometry srs tmerc**。组员 1，2026-12-01，确认原文：“C1 Boost.Geometry srs (Recommended)”。
+- 理由：与 C2 精度同级，快约 2.6 倍，与 RoadModel 同库同定义且不新增依赖。
+
+#### 6. 清理与复验
+
+- 保留：`src/navigation/GeoProjector.{h,cpp}`（原 `projector/GeoProjectorBoost.cpp` 移至此处）、`p1_geo_projector` 库、测试/演示改用 `inverse()` 及 1e-7 m 往返阈值。
+- 删除：`src/navigation/projector/GeoProjectorGeographicLib.cpp`（C2）与 `projector/` 目录、`P1_GEO_PROJECTOR` 与 `P1_GEO_PROJECTOR_TRIALS` 及 `p1-geo-projector-bench-C1/C2`、CMake 中的 GeographicLib 查找、`tools/trials/GeoProjectorBench.cpp`。保留 `docs/benchmarks/trials/DEC-20261201-1-geo-projector-01/` 原始输出。GeographicLib 系统包未卸载（1 号此前为 `DEC-20261126-1-road-model-01` 安装，非本次引入）。
+- 清理后验证（2026-12-01）：根工程 Release 全新配置构建 0 错误；根 CTest 29 项连续 4 次并行运行，3 次 29/29，第 1 次 `voice-bridge` 失败 1 次（真实 Piper 播报 + 墙钟超时；该测试只用 `NavigationController` 契约，不链接本次改动的状态机/投影；单独复跑与随后 3 次全量均通过，失败输出未保存，原因未确认）；带真实 FMM 的构建中 `member3*`/`navigation*`/`business-workflow` 22/22；Debug 构建 `navigation-state`/`-state-demo`/`-integration`/`-real-planner`/`-real-planner-demo` 5/5。残留检查：仓库内已无 `P1_ROUTE_PROGRESS`/`P1_NAV_FSM`/`P1_GEO_PROJECTOR` 开关、`tools/trials/`、未选实现文件或 GeographicLib/Statechart 引用（试验原始数据中的文件名除外）。
+- 性能：清理只删除未选实现与 `routeProgressStrategy()`/`fsmBackend()` 名称函数，正式实现代码路径未变，沿用第 4 节试验数据（基准程序已删除，未在清理后重跑）。
+- 未提交：分支 `codex/member-1/assignment3-open-source`；`project.md` 2026-12-01 记录、AI 日志 34。
+
+### DEC-20261201-1-offline-package-01：离线包打包/校验/安装改用开源方案
+
+#### 1. 背景与约束
+
+- 发起：2026-12-01，组员 1。状态：**已完成**（Navit 不适用）。跨模块：主责 2 号（`src/pal/linux/storage/`）。X07（G7 离线包下载/更新协议）未交付；本次替换不等同于任务书指定的 G7 方案，X07 仍待确认。
+- 被替换：自定 `manifest.json` 包格式、逐文件复制 + SHA-256（Qt `QCryptographicHash`）校验、暂存目录 + 原子改名安装/回滚。`StorageAdapter`/`OfflineStore` 公共契约不变。
+
+#### 2. 全部候选与第一次选择
+
+| 组合 | 方案 | 预期利弊 | 入选 |
+| --- | --- | --- | --- |
+| D1 | libarchive（tar/zstd 包，`ARCHIVE_EXTRACT_SECURE_*` 安全解包）+ SHA-256 清单 | 通用、轻；需 `libarchive-dev` | 是 |
+| D2 | OSTree（内容寻址仓库，内置校验、原子部署与回滚） | 适配后续 G7 增量更新；依赖 GLib，需 `libostree-dev` | 是 |
+| D3 | minizip（已装）+ CRC32 + 外置 SHA-256 | 依赖最轻；路径安全需自查 | 否 |
+
+- 组员 1 于 2026-12-01 选择：“D1 libarchive,D2 OSTree”。
+
+#### 3. 实现范围与实测方法
+
+- 依赖：组员 1 于 2026-12-01 回复“Installed, continue D”后核实 `libarchive-dev 3.7.2-2ubuntu0.9`、`libostree-dev 2024.5-1build2`（pkg-config：libarchive 3.7.2、ostree-1 2024.5）。
+- 公共接缝 `src/pal/linux/storage/PackageBackend.h`：`stagePackageFiles()`（把清单文件按长度+SHA-256 写入暂存目录并写入规范化 manifest.json）、`forgetPackage()`（删除安装目录后的后端清理）、`verifyPackageStore()`（已安装包的后端级完整性检查）。`OfflinePackageStore` 保留契约检查、清单解析、安装后校验、原子改名发布、列表与读取；原 `copyFileHashed` 循环与清单写入改为调用后端。
+- D1 `PackageBackendArchive.cpp`：`archive_write_disk` + `ARCHIVE_EXTRACT_SECURE_NODOTDOT|SECURE_SYMLINKS|NO_OVERWRITE|PERM`，源文件单遍读取，边写边算 SHA-256；无额外持久状态。
+- D2 `PackageBackendOstree.cpp`：`<userPackageRoot>/.ostree-repo`（bare-user-only）；`write_directory_to_mtree` + 过滤器只收清单文件（非普通文件跳过）、规范化清单写入根目录、提交到 `p1/offline/<id>`（旧提交作父提交）、复制检出（`force_copy`）到暂存目录后逐文件核对 SHA-256；删除 = 删引用 + `prune(REFS_ONLY)`；校验 = 遍历提交可达对象，文件对象用 `ostree_checksum_file_from_input`、元数据对象用 SHA-256 重算比对。本次调用新建的仓库在安装失败/取消时删除（首次运行 `installCancelledLeavesNothing` 曾因残留 `.ostree-repo` 失败，修正后通过）。
+- CMake：`P1_OFFLINE_PACKAGE=D1|D2`（pkg-config 导入目标）。试验专属：`tools/trials/OfflinePackageBench.cpp`（只用公共契约；用 `g++-13 -O2` 分别链接修改前 `HEAD 2509995` 的 `libp1_storage.a`、D1、D2 构建，未进 CMake）。
+- 环境同 `DEC-20261201-1-route-progress-01`（本机 Ubuntu 24.04.5，i7-13620H，Release，热页缓存，单线程，scratchpad 临时目录，同一磁盘）。
+- 数据（种子 20261201 随机字节）：large = 1 个 64 MiB 文件；many = 20 个子目录共 2000 × 4 KiB；update = many 的 v1.0.1，1%（20 个）文件内容变化，`replaceExisting` 覆盖安装。每场景 1 次预热 + 5 次正式，每次全新用户目录；安装含默认 `verifyAfterInstall`。磁盘占用为用户包根下全部文件（含隐藏目录）字节和。峰值内存为整个基准进程 `/usr/bin/time -v`。原始输出 `docs/benchmarks/trials/DEC-20261201-1-offline-package-01/{base,D1,D2}.{csv,time}`。
+- 正确性：`storage-adapter`（`p1-storage-tests`）三者均 19 通过 / 1 跳过（跳过项为 2 号压缩包缺 `resources/offline/demo-basemap`）。D2 另做 CLI 探针：安装后校验通过；改写仓库内一个 `.file` 对象后 `packages verify` 报告“OSTree 对象 …cbb0.file 校验和不一致”并失败；删除后引用与对象清零。
+- Navit：0.5.7 地图为目录中的 binfile，没有离线包安装/校验/更新流程，不适用；记于 `NAVIT-20261201-1-open-source-swap-01`。
+
+#### 4. 实测指标与已有模块契合度
+
+| 组合 | 正确性 | 安装 64 MiB 中位/最大（ms） | 安装 2000 文件 | 校验 64 MiB / 2000 文件 | 1% 更新覆盖 | 删除 64 MiB / 2000 文件 | 安装后磁盘（64 MiB / 2000 文件） | 更新后磁盘 | 进程峰值 RSS |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 修改前（2 号原实现） | 19/1 跳过 | 670.3 / 680.1 | 172.3 / 175.5 | 330.8 / 68.6 | 184.6 / 185.8 | 1.3 / 12.2 | 67.1 MB / 8.70 MB | 8.70 MB | 16.4 MiB |
+| D1 libarchive | 19/1 跳过 | 677.3 / 680.9（+1.0%） | 180.1 / 183.8（+4.5%） | 328.9 / 69.9 | 191.9 / 194.1（+4.0%） | 1.3 / 12.8 | 67.1 MB / 8.70 MB | 8.70 MB | 17.6 MiB |
+| D2 OSTree | 19/1 跳过；仓库篡改可检出 | 1041.3 / 1047.2（+55%） | 336.2 / 360.6（+95%） | 509.5 / 114.7 | 316.1 / 320.8（+71%） | 3.6 / 33.2 | 134.2 MB / 17.49 MB（约 2 倍） | 18.09 MB（保留旧提交） | 29.2 MiB |
+
+| 组合 | 回归 | 适配改动 | 线程/资源 | 依赖 | 契合度 |
+| --- | --- | --- | --- | --- | --- |
+| D1 | 19/1 跳过 | `OfflinePackageStore` 调用后端；契约不变 | 无持久状态，沿用互斥锁 | libarchive（新依赖，需登记到统一环境与分发） | 高 |
+| D2 | 19/1 跳过 | 同 D1；用户包根多一个隐藏仓库（列表已跳过隐藏项） | GLib/GIO 进程内初始化；仓库需与 `mutationMutex_` 一样串行访问 | libostree + GLib/GIO（新依赖，较重） | 中：功能更强但耗时/磁盘翻倍 |
+
+- 结论：D1 与原实现几乎同速，额外得到 libarchive 的路径安全写入；D2 带来内容寻址完整性、更新时保留旧提交（可回滚的基础）和增量去重，但当前用法（检出为完整副本）使安装/校验慢约 1.5–2 倍、磁盘约 2 倍。两者都不替代 G7/X07。AI 推荐 **D1**（成本最低、契约贴合）；若计划第 4 次 G7 增量更新/回滚，D2 可作为基础。
+- 展示给组员：2026-12-01（同一对话，以对照数据发问）。
+
+#### 5. 最终确认
+
+- 选定：**D1 libarchive**。组员 1，2026-12-01，确认原文：“D1 libarchive (Recommended)”。
+- 理由：与原实现几乎同速、同磁盘，获得 libarchive 的路径安全写入；D2 的回滚/去重能力留待 G7/X07 方案确定后再评估。不替代 G7/X07。
+
+#### 6. 清理与复验
+
+- 保留：`src/pal/linux/storage/PackageBackend.{h,cpp}`（原 `PackageBackendArchive.cpp` 改名；只保留 `stagePackageFiles()`，删去仅为 D2 设的 `forgetPackage()`/`verifyPackageStore()` 空钩子及无用参数 `userPackageRoot`）、`OfflinePackageStore::installPackage` 对它的调用、CMake `pkg_check_modules(LIBARCHIVE … libarchive)` 与 `PkgConfig::LIBARCHIVE`。`createPackage` 仍用 2 号原 `copyFileHashed`/`writeFileAtomic`（本次只改安装）。
+- 删除：`PackageBackendOstree.cpp`（D2）、`P1_OFFLINE_PACKAGE` 开关与 ostree-1 查找、`tools/trials/OfflinePackageBench.cpp` 与 `tools/trials/` 目录、基线比较用的临时 git worktree（scratchpad）。保留 `docs/benchmarks/trials/DEC-20261201-1-offline-package-01/` 原始输出。`libostree-dev` 系统包未卸载（组员自行决定）。
+- 依赖登记：`docs/storage-adapter.md` 第 10 节依赖说明、`src/pal/linux/storage/README.md` 依赖与文件表新增 libarchive（`sudo apt install -y libarchive-dev`）；`docs/storage-adapter.md` 安装流程第 2 步改写。
+- 清理后验证（2026-12-01）：仓库内无 ostree/`P1_OFFLINE_PACKAGE`/`tools/trials` 残留；根工程 Release 构建 0 错误，根 CTest 29/29 连续 2 次；真实 FMM 构建中 `member3*`/`navigation*`/`business-workflow`/`storage-adapter` 23/23；CLI 探针：建包→安装→篡改已安装文件后 `packages verify` 报“长度 13 与清单 6 不一致”→删除成功。正式代码路径与试验时 D1 相同（仅删除空钩子与未用参数），性能沿用第 4 节，未重跑基准。
+- 未提交：分支 `codex/member-1/assignment3-open-source`；`project.md` 2026-12-01 记录、AI 日志 34。
 
 ### DEC-20261126-1-road-model-01：路网建模改用开源算法
 

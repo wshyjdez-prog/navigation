@@ -1,3 +1,4 @@
+#include "progress/SegmentProjection.h"
 #include "NavigationWorkflow.h"
 #include "NavigationRuntime.h"
 #include "algorithms/qt/FmmMapMatcher.h"
@@ -58,14 +59,14 @@ QPointF geographic(const contracts::GeoCoordinate& point) {
     return {point.longitudeDeg, point.latitudeDeg};
 }
 
+// Offset of the point along the edge (Boost.Geometry closest_points), or
+// nullopt when it lies more than 5 m from the edge.
 std::optional<double> projectOnEdge(const EntryEdge& edge, QPointF point) {
-    if (!(edge.length > 0) || !std::isfinite(edge.length) ||
-        !std::isfinite(point.x()) || !std::isfinite(point.y())) return {};
-    const QPointF from(edge.fromPoint.x_m, edge.fromPoint.y_m);
-    const QPointF direction = (QPointF(edge.toPoint.x_m, edge.toPoint.y_m) - from) / edge.length;
-    const double along = std::clamp(QPointF::dotProduct(point - from, direction), 0.0, edge.length);
-    if (QLineF(point, from + direction * along).length() > 5.0) return {};
-    return along;
+    if (!(edge.length > 0) || !std::isfinite(edge.length)) return {};
+    const auto hit = algorithms::progress::projectOntoSegment(edge.fromPoint.x_m, edge.fromPoint.y_m,
+        edge.toPoint.x_m, edge.toPoint.y_m, point.x(), point.y());
+    if (!hit || hit->lengthM == 0 || hit->distanceM > 5.0) return {};
+    return std::min(hit->offsetM * (edge.length / hit->lengthM), edge.length);
 }
 
 bool addIncomingTail(ReplannedRoute& route, const EntryEdge& edge, QPointF point, QPointF matched) {

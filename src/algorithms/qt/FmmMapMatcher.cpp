@@ -24,29 +24,6 @@ struct WorkResult {
 };
 } // namespace
 
-std::optional<RouteProgress> measureRouteProgress(
-    const std::vector<model::MetricPoint>& route, FmmPoint point) {
-    if (!std::isfinite(point.x) || !std::isfinite(point.y)) return {};
-    std::optional<RouteProgress> best;
-    double prefix = 0;
-    for (std::size_t i = 1; i < route.size(); ++i) {
-        const auto& a = route[i - 1];
-        const auto& b = route[i];
-        const double dx = b.x_m - a.x_m, dy = b.y_m - a.y_m;
-        const double length = std::hypot(dx, dy);
-        if (!std::isfinite(length)) return {};
-        if (length == 0) continue;
-        const double ux = dx / length, uy = dy / length;
-        const double px = point.x - a.x_m, py = point.y - a.y_m;
-        const double offset = std::clamp(px * ux + py * uy, 0.0, length);
-        const double distance = std::hypot(px - ux * offset, py - uy * offset);
-        if (!std::isfinite(distance) || !std::isfinite(prefix + length)) return {};
-        if (!best || distance < best->distanceM) best = RouteProgress{distance, prefix + offset};
-        prefix += length;
-    }
-    return best;
-}
-
 FmmMapMatcher::FmmMapMatcher(FmmConfig config, FmmCoordinateTransform transform,
                              std::size_t windowSize, QObject* parent)
     : MapMatcher(parent), config_(std::make_shared<const FmmConfig>(std::move(config))), transform_(std::move(transform)),
@@ -86,6 +63,7 @@ void FmmMapMatcher::setReferenceRoute(
     resetWindow();
     referenceId_ = std::move(routeId);
     referenceGeometry_ = std::move(geometry);
+    referenceIndex_ = referenceGeometry_ ? buildRouteProgressIndex(*referenceGeometry_) : nullptr;
 }
 
 std::uint64_t FmmMapMatcher::requestMatch(const contracts::MapMatchRequest& request) {
@@ -123,7 +101,7 @@ std::uint64_t FmmMapMatcher::requestMatch(const contracts::MapMatchRequest& requ
         !scanSettled_.isValid() || scanSettled_.elapsed() >= 5000, failedScans_ >= 2};
     const auto transform = transform_;
     const auto positions = window_; // immutable copies, no capture of `this` in worker
-    const auto reference = request.routeId == referenceId_ ? referenceGeometry_ : nullptr;
+    const auto reference = request.routeId == referenceId_ ? referenceIndex_ : nullptr;
     auto* watcher = new QFutureWatcher<WorkResult>(this);
     connect(watcher, &QFutureWatcher<WorkResult>::finished, this,
             [this, watcher, request, flag] {
@@ -157,7 +135,8 @@ std::uint64_t FmmMapMatcher::requestMatch(const contracts::MapMatchRequest& requ
                     work.batch.status = FmmStatus::InvalidOutput;
                     work.batch.message = QStringLiteral("Network to WGS84 transform failed");
                 } else if (reference && !flag->load()) {
-                    work.progress = measureRouteProgress(*reference, work.batch.projectedPoints.back());
+                    const auto& last = work.batch.projectedPoints.back();
+                    work.progress = measureRouteProgress(*reference, last.x, last.y);
                 }
             }
         } catch (const std::exception& e) {

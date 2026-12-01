@@ -1,0 +1,4 @@
+2.79 s 551424 KB
+2.79 s 551368 KB
+2.78 s 551248 KB
+  61344	    824	    808	  62976	   f600	/tmp/claude-1000/-home-abt--claude-spares-spare-Q7QRDL/e5ea64b9-bb6f-43d3-9786-59c170884b17/scratchpad/Msm.o

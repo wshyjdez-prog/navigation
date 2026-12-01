@@ -73,7 +73,7 @@ public:
 
     // ── contracts::NavigationController（转换表第 ⑤ 节逐条实现） ─────────────
     p1::contracts::NavigationSnapshot snapshot() const override;
-    p1::contracts::NavigationStatus status() const override { return status_; }
+    p1::contracts::NavigationStatus status() const override { return fsm_.status(); }
     bool paused() const override { return paused_; }
     std::uint64_t navigationId() const override { return navigationId_; }
     std::uint64_t currentRequestId() const override { return currentRequestId_; }
@@ -117,13 +117,15 @@ private:
     void abortToIdle(p1::contracts::NavigationErrorCode code, const QString& message,
                      std::uint64_t requestId = 0);
     bool acceptingSamples() const {
-        return status_ == p1::contracts::NavigationStatus::Navigating ||
-               status_ == p1::contracts::NavigationStatus::OffRoute;
+        return status() == p1::contracts::NavigationStatus::Navigating ||
+               status() == p1::contracts::NavigationStatus::OffRoute;
     }
     qint64 now() const { return clock_ ? clock_() : QDateTime::currentMSecsSinceEpoch(); }
 
     // ── 状态 ────────────────────────────────────────────────────────────────
-    p1::contracts::NavigationStatus status_ = p1::contracts::NavigationStatus::Idle;
+    // 五态由 Boost.MSM 驱动（转换表见 navigation/fsm/NavigationFsm.h）。
+    fsm::NavigationFsm fsm_;
+    void transition(fsm::NavEvent event);
     bool paused_ = false;
     bool silent_ = false; // stop() 后到下次 start() 前静默（契约 ③）
     std::uint64_t navigationId_ = 0;

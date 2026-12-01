@@ -99,7 +99,7 @@ bool NavigationStateMachine::setMaxHorizontalAccuracyM(double meters) {
 
 p1::contracts::NavigationSnapshot NavigationStateMachine::snapshot() const {
     p1::contracts::NavigationSnapshot s;
-    s.status = status_;
+    s.status = status();
     s.paused = paused_;
     s.navigationId = navigationId_;
     s.currentRequestId = currentRequestId_;
@@ -107,8 +107,8 @@ p1::contracts::NavigationSnapshot NavigationStateMachine::snapshot() const {
     s.currentPosition = position_;
     s.remainingDistanceM = remainingDistanceM_;
     s.remainingDurationSec = remainingDurationSec_;
-    if (!instructions_.empty() && status_ != NavigationStatus::Idle &&
-        status_ != NavigationStatus::Planning) {
+    if (!instructions_.empty() && status() != NavigationStatus::Idle &&
+        status() != NavigationStatus::Planning) {
         s.guidance = instructions_[guidanceIndex_];
         s.guidanceIndex = static_cast<std::uint32_t>(guidanceIndex_);
     }
@@ -127,21 +127,21 @@ p1::contracts::NavigationSnapshot NavigationStateMachine::snapshot() const {
 // ─────────────────────────────────────────────────────────────────────────────
 
 std::uint64_t NavigationStateMachine::start(const RoutePlanRequest& request) {
-    if (status_ == NavigationStatus::Navigating || status_ == NavigationStatus::OffRoute ||
-        status_ == NavigationStatus::Arrived) {
+    if (status() == NavigationStatus::Navigating || status() == NavigationStatus::OffRoute ||
+        status() == NavigationStatus::Arrived) {
         emitEvent(NavigationEventKind::IllegalEventDropped, QStringLiteral("start 必须先 stop()"));
         return 0;
     }
     silent_ = false;
     // Planning 中重新 start：先取消旧在途请求（转换表【Planning】行）。
-    if (status_ == NavigationStatus::Planning && currentRequestId_ != kNoRequest) {
+    if (status() == NavigationStatus::Planning && currentRequestId_ != kNoRequest) {
         emit routePlanCancelled(currentRequestId_);
     }
     ++navigationId_;
     currentRequestId_ = ++generatedRequestId_;
     destination_ = request.destination;
     dataVersion_ = request.dataVersion;
-    status_ = NavigationStatus::Planning;
+    transition(fsm::NavEvent::Start);
     paused_ = false;
     route_.reset();
     instructions_.clear();
@@ -164,7 +164,7 @@ std::uint64_t NavigationStateMachine::start(const RoutePlanRequest& request) {
 
 bool NavigationStateMachine::pause() {
     if (silent_) return false; // 契约 ③：stop 后静默，无事件
-    if ((status_ == NavigationStatus::Navigating || status_ == NavigationStatus::OffRoute) && !paused_) {
+    if ((status() == NavigationStatus::Navigating || status() == NavigationStatus::OffRoute) && !paused_) {
         paused_ = true;
         emitEvent(NavigationEventKind::NavigationPaused, QStringLiteral("ok"));
         emitStatusChanged();
@@ -172,14 +172,14 @@ bool NavigationStateMachine::pause() {
         return true;
     }
     emitEvent(NavigationEventKind::IllegalEventDropped,
-              status_ == NavigationStatus::Planning ? QStringLiteral("规划未完成时不能暂停")
+              status() == NavigationStatus::Planning ? QStringLiteral("规划未完成时不能暂停")
                                                     : QStringLiteral("当前状态不可暂停"));
     return false;
 }
 
 bool NavigationStateMachine::resume() {
     if (silent_) return false; // 契约 ③：stop 后静默，无事件
-    if (paused_ && (status_ == NavigationStatus::Navigating || status_ == NavigationStatus::OffRoute)) {
+    if (paused_ && (status() == NavigationStatus::Navigating || status() == NavigationStatus::OffRoute)) {
         paused_ = false;
         emitEvent(NavigationEventKind::NavigationResumed, QStringLiteral("ok"));
         emitStatusChanged();
@@ -191,10 +191,10 @@ bool NavigationStateMachine::resume() {
 }
 
 void NavigationStateMachine::stop() {
-    if (silent_ || status_ == NavigationStatus::Idle) return; // 重复 stop() 空操作（契约 ③）
+    if (silent_ || status() == NavigationStatus::Idle) return; // 重复 stop() 空操作（契约 ③）
     if (currentRequestId_ != kNoRequest) emit routePlanCancelled(currentRequestId_);
     const std::uint64_t id = currentRequestId_;
-    status_ = NavigationStatus::Idle;
+    transition(fsm::NavEvent::Stop);
     currentRequestId_ = kNoRequest;
     route_.reset();
     instructions_.clear();
@@ -219,7 +219,7 @@ void NavigationStateMachine::locationUpdated(const PositionSample& sample) {
     if (sample.sessionId < activeSessionId_) return;
     activeSessionId_ = sample.sessionId;
 
-    switch (status_) {
+    switch (status()) {
     case NavigationStatus::Idle:
         // 转换表【Idle】行：丢弃，定位源可与导航解耦常开，不计为错误事件——静默忽略。
         return;
@@ -260,7 +260,7 @@ void NavigationStateMachine::locationUpdated(const PositionSample& sample) {
     // 偏航态：若上一次重算已回流（失败/取消）且距上次重算 ≥10 秒，本样本重试重算
     // （第 ⑥ 节"等 routeResultReady/routeFailed 回流后再判断"的落点；去重由
     // maybeIssueAutoReroute 自行把关）。
-    if (status_ == NavigationStatus::OffRoute) maybeIssueAutoReroute();
+    if (status() == NavigationStatus::OffRoute) maybeIssueAutoReroute();
 }
 
 void NavigationStateMachine::mapMatchReady(const MapMatchResult& result) {
@@ -274,7 +274,7 @@ void NavigationStateMachine::mapMatchReady(const MapMatchResult& result) {
     detector_.feed(*position_, result.distanceToRouteM, paused_);
 
     // 引导推进与到达判定只在 Navigating（OffRoute 期间不推进旧路线的引导）。
-    if (status_ == NavigationStatus::Navigating && result.alongRouteDistanceM.has_value() &&
+    if (status() == NavigationStatus::Navigating && result.alongRouteDistanceM.has_value() &&
         route_.has_value()) {
         advanceGuidanceAndProgress(*result.alongRouteDistanceM, result.locationSeq);
     }
@@ -288,7 +288,7 @@ void NavigationStateMachine::routeResultReady(const RoutePlanResult& result) {
     lastCallbackOnControllerThread_ = (QThread::currentThread() == this->thread());
     if (silent_) return; // 契约 ③：stop() 后的残留结果静默丢弃
 
-    switch (status_) {
+    switch (status()) {
     case NavigationStatus::Idle:
     case NavigationStatus::Arrived:
         // 【Idle】无在途请求必为陈旧；【Arrived】终止态不得被任何异步结果复活（转换表）。
@@ -303,7 +303,7 @@ void NavigationStateMachine::routeResultReady(const RoutePlanResult& result) {
         }
         if (result.route.has_value()) {
             currentRequestId_ = kNoRequest; // 首算请求已回流完成，不再是"在途"
-            status_ = NavigationStatus::Navigating;
+            transition(fsm::NavEvent::RouteApplied);
             applyRoute(*result.route, result.instructions, NavigationEventKind::RoutePlanApplied,
                        QStringLiteral("ok"));
             emitStatusChanged();
@@ -326,7 +326,7 @@ void NavigationStateMachine::routeResultReady(const RoutePlanResult& result) {
     }
     case NavigationStatus::Navigating:
     case NavigationStatus::OffRoute: {
-        const bool rerouteContext = (status_ == NavigationStatus::OffRoute);
+        const bool rerouteContext = (status() == NavigationStatus::OffRoute);
         if (result.requestId != currentRequestId_) {
             emitEvent(rerouteContext ? NavigationEventKind::RerouteRejected
                                      : NavigationEventKind::RoutePlanRejected,
@@ -336,7 +336,7 @@ void NavigationStateMachine::routeResultReady(const RoutePlanResult& result) {
         currentRequestId_ = kNoRequest; // 在途请求已回流，去重窗口重新开放
         if (result.route.has_value()) {
             // 【OffRoute】采纳视为已回归；【Navigating】采纳为主动重算结果。
-            if (rerouteContext) status_ = NavigationStatus::Navigating;
+            transition(fsm::NavEvent::RerouteApplied);
             applyRoute(*result.route, result.instructions, NavigationEventKind::RouteUpdated,
                        rerouteContext ? QStringLiteral("重算结果采纳，视为已回归") : QStringLiteral("ok"));
             detector_.reset();
@@ -358,7 +358,7 @@ void NavigationStateMachine::routeFailed(std::uint64_t requestId, NavigationErro
     lastCallbackOnControllerThread_ = (QThread::currentThread() == this->thread());
     if (silent_) return;
 
-    switch (status_) {
+    switch (status()) {
     case NavigationStatus::Idle:
     case NavigationStatus::Arrived:
         emitEvent(NavigationEventKind::RoutePlanRejected, QStringLiteral("stale requestId"), requestId);
@@ -371,7 +371,7 @@ void NavigationStateMachine::routeFailed(std::uint64_t requestId, NavigationErro
         }
         if (code == NavigationErrorCode::PlanningCancelled) {
             // 主动取消不算故障（转换表【Planning】行）。
-            status_ = NavigationStatus::Idle;
+            transition(fsm::NavEvent::PlanCancelled);
             currentRequestId_ = kNoRequest;
             emitEvent(NavigationEventKind::NavigationStopped, QStringLiteral("规划被取消"), requestId);
             emitStatusChanged();
@@ -382,7 +382,7 @@ void NavigationStateMachine::routeFailed(std::uint64_t requestId, NavigationErro
     }
     case NavigationStatus::Navigating:
     case NavigationStatus::OffRoute: {
-        const bool rerouteContext = (status_ != NavigationStatus::Planning);
+        const bool rerouteContext = (status() != NavigationStatus::Planning);
         if (requestId != currentRequestId_) {
             // 转换表：Navigating/OffRoute 的陈旧 routeFailed 丢弃为 RerouteRejected。
             emitEvent(rerouteContext ? NavigationEventKind::RerouteRejected
@@ -410,7 +410,7 @@ void NavigationStateMachine::routeFailed(std::uint64_t requestId, NavigationErro
 
 void NavigationStateMachine::offRoute(std::uint64_t locationSeq) {
     if (silent_) return;
-    switch (status_) {
+    switch (status()) {
     case NavigationStatus::Navigating:
         handleOffRouteConfirmed(locationSeq);
         return;
@@ -429,14 +429,14 @@ void NavigationStateMachine::offRoute(std::uint64_t locationSeq) {
 
 void NavigationStateMachine::arrived(std::uint64_t locationSeq) {
     if (silent_) return;
-    switch (status_) {
+    switch (status()) {
     case NavigationStatus::Navigating:
     case NavigationStatus::OffRoute:
         if (currentRequestId_ != kNoRequest) {
             emit routePlanCancelled(currentRequestId_); // 到达后在途重算作废
         }
         currentRequestId_ = kNoRequest;
-        status_ = NavigationStatus::Arrived;
+        transition(fsm::NavEvent::Arrived);
         lostTimer_.stop();
         detector_.reset();
         emitEvent(NavigationEventKind::Arrived, QStringLiteral("ok"), kNoRequest, locationSeq);
@@ -457,7 +457,7 @@ void NavigationStateMachine::arrived(std::uint64_t locationSeq) {
 
 std::uint64_t NavigationStateMachine::requestReroute(const RerouteRequest& request) {
     if (silent_) return 0;
-    if (status_ == NavigationStatus::Navigating || status_ == NavigationStatus::OffRoute) {
+    if (status() == NavigationStatus::Navigating || status() == NavigationStatus::OffRoute) {
         // 转换表：采纳，新 requestId 取代旧请求，旧请求作废。
         if (currentRequestId_ != kNoRequest) emit routePlanCancelled(currentRequestId_);
         destination_ = request.destination;
@@ -476,8 +476,8 @@ std::uint64_t NavigationStateMachine::requestReroute(const RerouteRequest& reque
 
 void NavigationStateMachine::handleOffRouteConfirmed(std::uint64_t locationSeq) {
     // 由 OffRouteDetector（≥15m 且 ≥3s 且 ≥3 帧）确认后走转换表【Navigating】offRoute 行。
-    if (silent_ || status_ != NavigationStatus::Navigating || paused_) return;
-    status_ = NavigationStatus::OffRoute;
+    if (silent_ || status() != NavigationStatus::Navigating || paused_) return;
+    transition(fsm::NavEvent::OffRouteConfirmed);
     emitEvent(NavigationEventKind::OffRouteDetected, QStringLiteral("偏离路线超过 15 米持续 3 秒"),
               kNoRequest, locationSeq);
     emitStatusChanged();
@@ -487,8 +487,8 @@ void NavigationStateMachine::handleOffRouteConfirmed(std::uint64_t locationSeq) 
 
 void NavigationStateMachine::handleBackOnRouteConfirmed(std::uint64_t locationSeq) {
     // 回归判定（第 3 次补定，见头文件）：偏航态下偏离 ≤15m 持续 ≥3s 视为回归。
-    if (silent_ || status_ != NavigationStatus::OffRoute || paused_) return;
-    status_ = NavigationStatus::Navigating;
+    if (silent_ || status() != NavigationStatus::OffRoute || paused_) return;
+    transition(fsm::NavEvent::BackOnRoute);
     // 契约无"回归"专用事件种类，映射为 RouteUpdated（reason 写明，见头文件）。
     emitEvent(NavigationEventKind::RouteUpdated, QStringLiteral("定位回归路线（未重算）"), kNoRequest,
               locationSeq);
@@ -573,7 +573,7 @@ void NavigationStateMachine::noteLocationError(const LocationError& error) {
     case LocationErrorCode::PermissionDenied:
     case LocationErrorCode::ServiceUnavailable:
         // 权限拒绝/服务不可用：无定位则无法继续导航，按定位丢失中止（转换表【跨状态·定位丢失】）。
-        if (status_ != NavigationStatus::Idle && status_ != NavigationStatus::Arrived) {
+        if (status() != NavigationStatus::Idle && status() != NavigationStatus::Arrived) {
             abortToIdle(NavigationErrorCode::AbortedByLocationLost,
                         error.code == LocationErrorCode::PermissionDenied
                             ? QStringLiteral("定位权限被拒：") + error.message
@@ -581,7 +581,7 @@ void NavigationStateMachine::noteLocationError(const LocationError& error) {
         }
         return;
     case LocationErrorCode::PositionLost:
-        if (status_ != NavigationStatus::Idle && status_ != NavigationStatus::Arrived &&
+        if (status() != NavigationStatus::Idle && status() != NavigationStatus::Arrived &&
             !locationLostSinceMs_) {
             locationLostSinceMs_ = now(); // 丢失计时开始；超时由 checkLocationLost 中止
         }
@@ -593,7 +593,7 @@ void NavigationStateMachine::noteLocationError(const LocationError& error) {
 
 void NavigationStateMachine::checkLocationLost() {
     if (silent_ || !locationLostSinceMs_.has_value()) return;
-    if (status_ == NavigationStatus::Idle || status_ == NavigationStatus::Arrived) return;
+    if (status() == NavigationStatus::Idle || status() == NavigationStatus::Arrived) return;
     if (now() - *locationLostSinceMs_ >= locationLostTimeoutMs_) {
         // 转换表【跨状态·定位丢失】：长时间 NoFix 中止导航。
         abortToIdle(NavigationErrorCode::AbortedByLocationLost,
@@ -622,7 +622,7 @@ void NavigationStateMachine::applyRoute(const RoutePlanRef& route,
 void NavigationStateMachine::abortToIdle(NavigationErrorCode code, const QString& message,
                                          std::uint64_t requestId) {
     emitError(code, message, requestId);
-    status_ = NavigationStatus::Idle;
+    transition(fsm::NavEvent::Abort);
     currentRequestId_ = kNoRequest;
     route_.reset();
     instructions_.clear();
@@ -640,7 +640,7 @@ void NavigationStateMachine::emitEvent(NavigationEventKind kind, const QString& 
                                        std::uint64_t requestId, std::optional<std::uint64_t> locationSeq) {
     NavigationEvent event;
     event.kind = kind;
-    event.status = status_;
+    event.status = status();
     event.paused = paused_;
     event.timestampMs = now();
     event.locationSeq = locationSeq;
@@ -664,7 +664,14 @@ void NavigationStateMachine::emitError(NavigationErrorCode code, const QString& 
     emit navigationErrorOccurred(error);
 }
 
-void NavigationStateMachine::emitStatusChanged() { emit statusChanged(status_, paused_); }
+void NavigationStateMachine::emitStatusChanged() { emit statusChanged(status(), paused_); }
+
+void NavigationStateMachine::transition(fsm::NavEvent event) {
+    // 调用点已按契约转换表做过前置判定；表中缺行即实现错误。
+    const bool accepted = fsm_.process(event);
+    Q_ASSERT_X(accepted, "NavigationStateMachine::transition", "event not in the transition table");
+    Q_UNUSED(accepted);
+}
 
 void NavigationStateMachine::emitSnapshot() { emit snapshotUpdated(snapshot()); }
 

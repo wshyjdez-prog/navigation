@@ -3,8 +3,12 @@
 # 由顶层 CMakeLists.txt 在 include(CTest) 之后 add_subdirectory(src/navigation) 引入，
 # 依赖顶层的 C++17 与 CMAKE_AUTOMOC 设置。
 find_package(Qt6 6.4.2 EXACT REQUIRED COMPONENTS Core)
+find_package(Boost 1.74 REQUIRED)
 
+# 导航五态与偏航去抖由 Boost.MSM 驱动（DEC-20261201-1-nav-fsm-01）。
 add_library(p1_navigation STATIC
+    fsm/NavigationFsm.cpp
+    fsm/NavigationFsm.h
     MockLocationSource.cpp
     FixedTrackLoader.cpp
     AsyncPlannerBridge.cpp
@@ -21,7 +25,7 @@ add_library(p1_navigation STATIC
 target_include_directories(p1_navigation PUBLIC
     "${CMAKE_SOURCE_DIR}/src"
     "${CMAKE_SOURCE_DIR}/include")
-target_link_libraries(p1_navigation PUBLIC Qt6::Core)
+target_link_libraries(p1_navigation PUBLIC Qt6::Core PRIVATE Boost::headers)
 if(TARGET p1_algorithms_contracts)
     target_link_libraries(p1_navigation PUBLIC p1_algorithms_contracts)
 else()
@@ -104,11 +108,16 @@ if(P1_NAVIGATION_REAL_PLANNER)
     endif()
     find_package(Qt6 6.4.2 EXACT REQUIRED COMPONENTS Concurrent)
 
+    # GeoProjector：WGS84 ⇄ 米 横轴墨卡托，Boost.Geometry srs（DEC-20261201-1-geo-projector-01）。
+    add_library(p1_geo_projector STATIC GeoProjector.cpp GeoProjector.h)
+    target_link_libraries(p1_geo_projector PRIVATE Boost::headers)
+    target_link_libraries(p1_geo_projector PUBLIC p1_navigation p1_algorithms_model)
+
     # 真实规划器对接演示：样例路网 + BoostRoutePlanner + GeoProjector，
     # 成功 / stop 取消静默 / 不可达 / 非节点端点四条链路全部经桥正确回流。退出码 0 即成功。
     qt_add_executable(p1-real-planner-demo demo/RealPlannerBridgeDemo.cpp)
     target_link_libraries(p1-real-planner-demo PRIVATE
-        p1_navigation p1_algorithms_route_planner Qt6::Core Qt6::Concurrent)
+        p1_navigation p1_geo_projector p1_algorithms_route_planner Qt6::Core Qt6::Concurrent)
     target_compile_options(p1-real-planner-demo PRIVATE
         "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
         "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
@@ -120,7 +129,7 @@ if(P1_NAVIGATION_REAL_PLANNER)
         # 不可达 / 非节点端点失败路径、桥析构静默（覆盖条款见文件头注释）。
         qt_add_executable(p1-real-planner-tests tests/RealPlannerBridgeTests.cpp)
         target_link_libraries(p1-real-planner-tests PRIVATE
-            p1_navigation p1_algorithms_route_planner Qt6::Test Qt6::Concurrent)
+            p1_navigation p1_geo_projector p1_algorithms_route_planner Qt6::Test Qt6::Concurrent)
         target_compile_options(p1-real-planner-tests PRIVATE
             "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
             "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")

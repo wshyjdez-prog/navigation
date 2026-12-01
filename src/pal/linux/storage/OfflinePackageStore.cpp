@@ -1,3 +1,4 @@
+#include "PackageBackend.h"
 #include "OfflinePackageStore.h"
 
 #include "OfflinePackage.h"
@@ -288,40 +289,16 @@ bool OfflinePackageStore::installPackage(const QString& sourceDirectory,
         removeTree(staging, &ignored);
     };
 
-    const int total = info.files.size();
-    for (int index = 0; index < total; ++index) {
-        if (callbacks.cancelled && callbacks.cancelled()) {
-            cleanup();
+    // 文件经 libarchive 写入暂存目录（DEC-20261201-1-offline-package-01）：
+    // 逐文件按清单长度与 SHA-256 校验，并写入规范化 manifest.json。
+    contracts::StorageError stageError;
+    if (!stagePackageFiles(info, OfflinePackage::serializeManifest(info), staging,
+                           callbacks, 5, 80, &stageError)) {
+        cleanup();
+        if (stageError.code == contracts::StorageErrorCode::Cancelled) {
             return failWith(contracts::StorageErrorCode::Cancelled, QStringLiteral("安装已取消"), staging);
         }
-        const contracts::OfflineFileInfo& file = info.files.at(index);
-        CopyFileRequest request;
-        request.source = info.rootPath + QLatin1Char('/') + file.path;
-        request.destination = staging + QLatin1Char('/') + file.path;
-        request.label = file.path;
-        request.expectedBytes = file.bytes;
-        request.expectedSha256 = file.sha256;
-        request.progressFrom = 5 + (75 * index) / total;
-        request.progressTo = 5 + (75 * (index + 1)) / total;
-        contracts::StorageError copyError;
-        if (!copyFileHashed(request, callbacks, nullptr, nullptr, &copyError)) {
-            cleanup();
-            if (copyError.code == contracts::StorageErrorCode::Cancelled) {
-                return failWith(contracts::StorageErrorCode::Cancelled, QStringLiteral("安装已取消"),
-                                file.path);
-            }
-            if (error) *error = copyError;
-            return false;
-        }
-    }
-    if (callbacks.cancelled && callbacks.cancelled()) {
-        cleanup();
-        return failWith(contracts::StorageErrorCode::Cancelled, QStringLiteral("安装已取消"), staging);
-    }
-    if (callbacks.progress) callbacks.progress(82, QStringLiteral("写入清单"));
-    if (!writeFileAtomic(staging + QStringLiteral("/manifest.json"), OfflinePackage::serializeManifest(info),
-                         error)) {
-        cleanup();
+        if (error) *error = stageError;
         return false;
     }
 

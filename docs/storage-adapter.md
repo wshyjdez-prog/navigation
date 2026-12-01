@@ -140,7 +140,7 @@ adapter->offline().installPackage(packageDir, options, callbacks, &error);
 流程：
 
 1. 读取并严格校验源 `manifest.json`；确认每个条目都是源包内的普通文件、长度一致、真实路径不越界。
-2. 在 `<userOffline>/.<id>.staging-<uuid>/` 中逐文件复制；复制单遍计算 SHA-256 并与清单比对；按字节回报进度并轮询取消。
+2. 在 `<userOffline>/.<id>.staging-<uuid>/` 中逐文件写入：由 libarchive `archive_write_disk` 落盘（`SECURE_NODOTDOT`/`SECURE_SYMLINKS`/`NO_OVERWRITE`，拒绝 `..`、经符号链接写入与覆盖），源文件单遍读取并计算 SHA-256 与清单比对，规范化 `manifest.json` 同样经 libarchive 写入；按字节回报进度并轮询取消（2026-12-01 起，`DEC-20261201-1-offline-package-01`，1 号授权修改，实现见 `src/pal/linux/storage/PackageBackend.cpp`）。
 3. 写入规范化 `manifest.json`（使用已验证的内存模型，避免 TOCTOU）。
 4. 可选地重新读取暂存目录做完整校验。
 5. 目标已存在时：`replaceExisting=false` 返回 `AlreadyExists`；`true` 则把旧目录改名为隐藏备份，再把暂存目录原子改名为目标，最后删除备份；改名失败会回滚旧目录。
@@ -229,7 +229,7 @@ add_subdirectory(src/pal/linux/storage)
 - `p1-storage-cli`：安装到 `bin`；
 - `p1-storage-tests`：仅在 `BUILD_TESTING` 下构建，CTest 名 `storage-adapter`。
 
-依赖沿用项目已有的 `find_package(SQLite3 REQUIRED GLOBAL)` 与 `SQLite::SQLite3`，不新增 Qt SQL 模块或数据库插件依赖。Qt 侧只用 `Qt6::Core`，目标版本 6.4.2 的 API 均在 Qt 6.0 可用；未使用 Qt 6.5+ 接口。
+依赖沿用项目已有的 `find_package(SQLite3 REQUIRED GLOBAL)` 与 `SQLite::SQLite3`，不新增 Qt SQL 模块或数据库插件依赖。2026-12-01 起安装暂存新增 libarchive（Ubuntu `libarchive-dev`，noble 3.7.2，BSD-2，经 pkg-config 导入 `PkgConfig::LIBARCHIVE`）；统一虚拟机需执行 `sudo apt install -y libarchive-dev`。Qt 侧只用 `Qt6::Core`，目标版本 6.4.2 的 API 均在 Qt 6.0 可用；未使用 Qt 6.5+ 接口。
 
 消费方（1 号应用装配、3/5 号数据读取）在目标上执行 `target_link_libraries(<目标> PRIVATE p1_storage)` 后即可包含 `contracts/StorageAdapter.h` 与 `pal/linux/storage/LinuxStorageAdapter.h`。本模块不修改 `MainWindow`/页面/算法/渲染装配，避免越界。
 

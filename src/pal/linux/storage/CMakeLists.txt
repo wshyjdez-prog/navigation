@@ -6,6 +6,10 @@
 set(P1_STORAGE_REPO_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../..")
 
 find_package(SQLite3 REQUIRED GLOBAL)
+find_package(PkgConfig REQUIRED)
+
+# 离线包暂存由 libarchive 写入（DEC-20261201-1-offline-package-01）。
+pkg_check_modules(LIBARCHIVE REQUIRED IMPORTED_TARGET libarchive)
 
 add_library(p1_storage STATIC
     StorageTypes.cpp
@@ -16,6 +20,8 @@ add_library(p1_storage STATIC
     OfflinePackageStore.cpp
     UserDataStore.cpp
     LinuxStorageAdapter.cpp
+    PackageBackend.cpp
+    PackageBackend.h
     LinuxStorageAdapter.h
     OfflinePackage.h
     OfflinePackageStore.h
@@ -25,7 +31,7 @@ add_library(p1_storage STATIC
 target_include_directories(p1_storage PUBLIC
     "${P1_STORAGE_REPO_ROOT}/src"
     "${P1_STORAGE_REPO_ROOT}/include")
-target_link_libraries(p1_storage PUBLIC Qt6::Core PRIVATE SQLite::SQLite3)
+target_link_libraries(p1_storage PUBLIC Qt6::Core PRIVATE SQLite::SQLite3 PkgConfig::LIBARCHIVE)
 target_compile_definitions(p1_storage PRIVATE
     P1_STORAGE_DEV_OFFLINE_DIR="${P1_STORAGE_REPO_ROOT}/resources/offline")
 target_compile_options(p1_storage PRIVATE

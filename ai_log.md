@@ -37,6 +37,7 @@
 | 31 | 3 | Codex 桌面应用 | 具体模型及应用版本未记录 | 本机代码编辑、VirtualBox Ubuntu 构建与 CTest | 第三次作业独立审核后的正确性修复 |
 | 32 | 5 | Codex 桌面应用 | 具体模型及应用版本未记录 | 桌面对话、基于最新 main 重新适配、开源算法替换、代码审阅 | 第二次/第三次开源算法审查；模拟导航改用 Boost.Geometry Vincenty，并保留 3 号 Boost.Graph A*/FMM |
 | 33 | 2 | DeepSeek Harness（Web GUI） | deepseek-flash；应用版本未记录 | 桌面对话、本机代码编辑、Windows Qt 6.11/MinGW 预检构建与 CTest、`cmake --install` 分发验证 | 第三次作业 StorageAdapter：SQLite 用户数据、离线包格式/安装/校验/随应用分发、CLI 与 Qt Test |
+| 34 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 桌面对话、本机代码编辑、本机 Ubuntu 24.04.5 构建/CTest/基准（含真实 FMM） | 第三次作业对外接口相关手写算法开源化：偏航几何 Boost.Geometry R*-tree、导航状态机 Boost.MSM、GeoProjector Boost.Geometry srs、离线包安装 libarchive |
 
 ## 1. AI使用详情
 
@@ -1804,3 +1805,36 @@ AI回答：
 是否采用，以及原因：已实现于本机工作区（未提交/未推送）；采用原因待用户自己填写。统一 Ubuntu 环境未验证，不能据此标“已完成”。
 
 对本组的实际价值：交付可编译集成的 StorageAdapter 源码与 CMake 目标，封装离线资源读取（`readResource()`/`resourcePath()`）、安装/替换/删除/校验（SHA-256 + 原子发布）与用户偏好/收藏/历史 SQLite CRUD；提供建包/诊断 CLI 和 `cmake --install` 分发规则，示例包可直接演示“随程序打包分发”；18 个测试槽（Qt Test 统计 20 passed，含 init/cleanup）覆盖非法清单、路径穿越、篡改、取消、覆盖、只读 bundled 包、损坏数据库和多线程访问。本机 Qt 6.11 预检 0 warning，统一 Ubuntu/Qt 6.4.2 构建、真实 `test.osmx` 消费联调、RSS/磁盘/延迟测量和 G7 协议仍未完成；Navit 对标 `NAVIT-20261201-2-storage-adapter-01` 受阻（未测）。
+
+
+### 对话 34：第三次作业对外接口相关算法开源化
+
+对话编号：34（组员 1；记录 ID：20261201-member1-open-source-swap-01）
+
+日期：2026-12-01（Asia/Shanghai）。
+
+场景：第三次作业五人合并后，组员 1 要求把涉及对外接口、且原为组员手写的算法换成开源实现。AI 先盘点各模块，组员 1 选定 3 号偏航/沿线距离、4 号导航状态机、4 号 GeoProjector、2 号离线包四项；按 AGENTS 第 7 节每项两种组合试验、实测后由组员 1 各选一种，清理未选代码并复验。属于跨模块修改（主责 2、3、4 号）。
+
+工具：Claude Code（Claude 桌面应用 Code 标签页）；模型 Claude Opus 5.5（claude-opus-5-5）；应用版本未记录。
+
+提示词：
+
+```text
+对第三次作业进行集成，若是涉及对外接口的部分并且其他组员又没有使用其他组或开源算法的情况，就将相应模块换成开源算法实现。
+```
+
+AI回答：
+
+> A results: both match the original hand-written function within 3e-13 m, with no mismatches. On a 20,000-vertex route, A2 (R*-tree) answers a query in a median 1.8 µs versus 220 µs for A1 (linear scan).
+
+> Both backends match the original debounce on all 2,000,000 samples (0 mismatches). MSM costs about 4 ns per event and Statechart about 15 ns.
+
+> D is blocked: the two packages aren't installed.
+
+> Results: D1 costs about the same as 2号's original (install +1–5%). D2 is about 1.6–2× slower and uses twice the disk, because it keeps a repository copy plus a checkout.
+
+我的理解：待用户自己填写。
+
+是否采用，以及原因：组员 1 选定 A2、B1、C1，并在安装 `libarchive-dev`/`libostree-dev` 后选定 D1；均已实现于本机工作区（分支 `codex/member-1/assignment3-open-source`，未提交）；采用原因待用户自己填写。
+
+对本组的实际价值：3 号偏航距离/沿线里程改由 Boost.Geometry R*-tree + `closest_points` 计算，4 号导航五态与偏航去抖改由 Boost.MSM 转换表驱动，4 号 `GeoProjector` 改由 Boost.Geometry srs 横轴墨卡托实现并与 RoadModel 统一，2 号离线包安装暂存改由 libarchive 安全写入（不替代 G7/X07，新增 `libarchive-dev`）；公共契约、阈值与事件语义不变，结果与原实现一致（偏航 0 不一致、去抖 200 万帧 0 差异、投影往返 ≤4e-9 m、存储测试 19/1 跳过，安装耗时 +1–5%）。验证：最终版本根 CTest 29/29 连续 2 次（此前一次 `voice-bridge` 超时类失败原因未确认），真实 FMM 等 23/23，Debug 导航 5/5。详见 `DEC-20261201-1-route-progress-01`、`DEC-20261201-1-nav-fsm-01`、`DEC-20261201-1-geo-projector-01`、`DEC-20261201-1-offline-package-01`、`NAVIT-20261201-1-open-source-swap-01`。需 2、3、4 号评审。
