@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
 find_package(Qt6 6.4.2 EXACT REQUIRED COMPONENTS Widgets Concurrent)
+find_package(Boost 1.74 REQUIRED)
 include(CTest)
 if(BUILD_TESTING)
     find_package(Qt6 6.4.2 EXACT REQUIRED COMPONENTS Test)
@@ -14,7 +15,10 @@ add_subdirectory(src/data/import)
 add_subdirectory(src/data/osmx)
 add_subdirectory(src/pal/linux/renderer)
 # 1 号：LinuxVoiceAdapter（libp1_voice.so，C ABI/FFI）。
-add_subdirectory(src/pal/linux/voice)
+option(P1_BUILD_VOICE "Build LinuxVoiceAdapter and the voice-assistant page" ON)
+if(P1_BUILD_VOICE)
+    add_subdirectory(src/pal/linux/voice)
+endif()
 # 4 号：GeoClue2 定位适配器（LocationAdapter，Qt6::DBus 不可用时自动跳过）。
 add_subdirectory(src/pal/linux/location)
 
@@ -25,11 +29,23 @@ target_include_directories(p1_ui_common PUBLIC src include)
 target_link_libraries(p1_ui_common PUBLIC Qt6::Widgets)
 add_subdirectory(src/app)
 
+set(P1_UI_VOICE_SOURCES)
+if(P1_BUILD_VOICE)
+    list(APPEND P1_UI_VOICE_SOURCES
+        src/app/voice/VoiceService.cpp
+        src/app/voice/VoiceService.h
+        src/app/voice/VoiceNavigationBridge.cpp
+        src/app/voice/VoiceNavigationBridge.h
+        src/app/voice/VoicePage.cpp
+        src/app/voice/VoicePage.h)
+endif()
 add_library(p1_ui STATIC
     src/ui/map/MapDemoWidget.cpp
     src/ui/map/MapDemoWidget.h
     src/ui/map/MapPage.cpp
     src/ui/map/MapView.cpp
+    src/ui/map/NavigationSimulation.cpp
+    src/ui/map/NavigationSimulation.h
     src/ui/map/AreaLabels.cpp
     src/ui/map/AreaLabels.h
     src/ui/map/TilePyramid.cpp
@@ -42,15 +58,15 @@ add_library(p1_ui STATIC
     src/app/RoutingProfile.cpp
     src/app/RoutingProfile.h
     src/app/NavigationWorkflow.h
-    src/app/voice/VoiceService.cpp
-    src/app/voice/VoiceService.h
-    src/app/voice/VoiceNavigationBridge.cpp
-    src/app/voice/VoiceNavigationBridge.h
-    src/app/voice/VoicePage.cpp
-    src/app/voice/VoicePage.h
+    ${P1_UI_VOICE_SOURCES}
     src/app/MainWindow.cpp)
 target_include_directories(p1_ui PUBLIC src)
-target_link_libraries(p1_ui PUBLIC p1_ui_common p1_import_page Qt6::Widgets p1_renderer p1_voice PRIVATE Qt6::Concurrent)
+set(P1_UI_VOICE_LIBRARIES)
+if(P1_BUILD_VOICE)
+    set(P1_UI_VOICE_LIBRARIES p1_voice)
+    target_compile_definitions(p1_ui PUBLIC P1_VOICE_AVAILABLE=1)
+endif()
+target_link_libraries(p1_ui PUBLIC p1_ui_common p1_import_page Qt6::Widgets p1_renderer ${P1_UI_VOICE_LIBRARIES} PRIVATE Qt6::Concurrent)
 target_compile_options(p1_ui PRIVATE
     "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
     "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
@@ -67,11 +83,13 @@ if(BUILD_TESTING)
     target_link_libraries(p1-ui-tests PRIVATE p1_ui Qt6::Test)
     add_test(NAME ui-contracts COMMAND p1-ui-tests)
     set_tests_properties(ui-contracts PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    # 1 号：语音服务与导航桥接（真实 LinuxVoiceAdapter，WAV 输入输出，无需声卡）。
-    qt_add_executable(p1-voice-bridge-tests tests/VoiceBridgeTests.cpp)
-    target_link_libraries(p1-voice-bridge-tests PRIVATE p1_ui Qt6::Test)
-    add_test(NAME voice-bridge COMMAND p1-voice-bridge-tests)
-    set_tests_properties(voice-bridge PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
+    if(P1_BUILD_VOICE)
+        # 1 号：语音服务与导航桥接（真实 LinuxVoiceAdapter，WAV 输入输出，无需声卡）。
+        qt_add_executable(p1-voice-bridge-tests tests/VoiceBridgeTests.cpp)
+        target_link_libraries(p1-voice-bridge-tests PRIVATE p1_ui Qt6::Test)
+        add_test(NAME voice-bridge COMMAND p1-voice-bridge-tests)
+        set_tests_properties(voice-bridge PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
+    endif()
 endif()
 
 # 模块装配必须位于 include(CTest) 之后，统一注册各模块已有测试。
@@ -95,7 +113,12 @@ add_subdirectory(src/navigation)
 if(NOT P1_NAVIGATION_REAL_PLANNER OR NOT P1_ALGORITHMS_BUILD_FMM_ADAPTER)
     message(FATAL_ERROR "The business workflow requires the selected A* and FMM adapters")
 endif()
-target_link_libraries(p1_ui PUBLIC p1_algorithms_astar p1_algorithms_roadmodel p1_algorithms_fmm PRIVATE p1_navigation)
+target_link_libraries(p1_ui PUBLIC
+    p1_algorithms_astar
+    p1_algorithms_roadmodel
+    p1_algorithms_fmm
+    Boost::headers
+    PRIVATE p1_navigation)
 if(BUILD_TESTING)
     qt_add_executable(p1-pyramid-tests tests/TilePyramidTests.cpp)
     target_link_libraries(p1-pyramid-tests PRIVATE p1_ui Qt6::Test)
@@ -126,4 +149,7 @@ if(BUILD_TESTING)
     else()
         message(STATUS "Real live FMM tests require Linux, P1_FMM_EXECUTABLE and P1_UBODT_EXECUTABLE")
     endif()
+    qt_add_executable(p1-navigation-sim-tests tests/NavigationSimulationTests.cpp)
+    target_link_libraries(p1-navigation-sim-tests PRIVATE p1_ui Qt6::Test)
+    add_test(NAME navigation-simulation COMMAND p1-navigation-sim-tests)
 endif()
