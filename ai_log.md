@@ -1647,6 +1647,8 @@ AI回答：
 >
 > 验证补充（2026-12-01：基于新 main @ 3d2b513 复验，含 1 号 roadmodel 开源化改动）：
 >
-> - rebase 后全新构建 0 错误；全量 CTest 全绿（详见 project.md 2026-12-01 记录）；状态机与 roadmodel 开源化改动无接口冲突。
+> - rebase 后全新构建：configure 0 错误、build 212 目标 0 错误、警告仅 3 条且均为既有（2 号 MapAreas ×2、5 号 MapScene ×1），4 号代码零警告。
+> - 全量 CTest：26 项，首跑 25/26——唯一超时为 1 号 voice-adapter（冷启动抖动，复跑 56.17 s Passed，非回归）；导航相关 14 项全过。状态机与 roadmodel 开源化改动无接口冲突。
+> - roadmodel 评审（4 号，project.md 2026-12-01 记录）：通过，无阻塞问题。
 >
 > 已知缺口（如实）：GeoClue2 真实取位在无 GPS 的虚拟机不可达，仅验证失败路径（Unavailable/PermissionDenied），真实定位属第 4 次真机联调；1 号语音桥接尚未接入本状态机实测。
