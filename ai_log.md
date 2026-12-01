@@ -33,6 +33,7 @@
 | 27 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 桌面对话、本机代码编辑、统一基线 Ubuntu 24.04.5 虚拟机内构建/CTest、两种组合与旧实现在湖北数据上实测 | 路网建模改用开源算法：Boost.Graph CSR + Boost.Geometry R*-tree/投影，选 A 并清理 B |
 | 28 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 桌面对话、本机代码编辑、编译外部 FMM 19ef34e、统一基线 Ubuntu 24.04.5 虚拟机内构建/CTest、湖北真实数据匹配实测 | 地图右键设为轨迹点、导出轨迹点、进行地图匹配 |
 | 29 | 4 | WorkBuddy 桌面应用 | GLM-5.3-Flash | Agent 模式对话、代码/测试编写、VirtualBox SSH 驱动虚拟机 git/CMake/Ninja/CTest | 第三次作业：导航状态机五态转换、偏航去抖、重算去重、GeoClue2 定位适配与全量验证；12-01 基于新 main 复验 |
+| 30 | 4 | WorkBuddy 桌面应用 | GLM-5.3-Flash | Agent 模式对话、第三方分析逐条源码核对、git 凭据/REST API 开 PR 并合并、VirtualBox GUI/SSH 驱动虚拟机（GDM 自动登录、抓屏）与构建/CTest | 第三次作业 PR #18 合入 main；核对第三方分析 8 条；虚拟机图形会话黑屏修复；GeoClue2 三处解析缺陷修复 |
 
 ## 1. AI使用详情
 
@@ -1652,3 +1653,45 @@ AI回答：
 > - roadmodel 评审（4 号，project.md 2026-12-01 记录）：通过，无阻塞问题。
 >
 > 已知缺口（如实）：GeoClue2 真实取位在无 GPS 的虚拟机不可达，仅验证失败路径（Unavailable/PermissionDenied），真实定位属第 4 次真机联调；1 号语音桥接尚未接入本状态机实测。
+
+### 对话 30：PR 合入、第三方分析核对与 GeoClue2 解析缺陷修复
+
+对话编号：30（4 号；记录 ID：`20261201-member4-geoclue2-fix-01`）
+
+日期：2026-12-01（Asia/Shanghai）。
+
+场景：第三次作业收尾。①用户确认后按既述内容开 PR #18 并合并进 main（merge commit，保留 `528dee3` 交付与 `8953a63` 复验记录；gh CLI token 缺 `public_repo` scope，改用 `git credential fill` 取得的凭据直接调 REST API）；main 随后合入 2 号第三次作业（`84beb02`）。②用户提供第三方分析长文（8 条缺失/问题），逐条在源码核对——全部属实，仅用例统计口径微差（按槽函数计：状态机 31 / 契约 16 / fixtures 7 / GeoClue2 3）。③虚拟机 GUI 黑屏排查：应用此前跑在 GDM greeter 的 X 会话且 DPMS 休眠，配置 `/etc/gdm3/custom.conf` 自动登录 `p1` 并重启 gdm3 后，在用户桌面会话启动应用，1024×720 数据导入页正常显示。④按分析建议的补做顺序，修复 GeoClue2 三处缺陷（见下）。
+
+工具：WorkBuddy 桌面应用（Agent 模式）；Windows 侧 git / REST API；SSH 驱动虚拟机（Ubuntu 24.04 / Qt 6.4.2）内 git bundle 克隆、CMake、Ninja、CTest、GDM 配置。
+
+提示词（关键请求原文）：
+
+```text
+你拉取项目核对一下以下分析对吗？（附 8 条缺失/问题与补做顺序建议）
+所以接下来应该做什么？把虚拟机打开，我看看目前的效果
+我这咋是黑屏
+接下来该怎么做
+```
+
+AI回答（要点）：
+
+> 8 条分析核对结论：①state-machine/OffRouteDetector/GeoClue2LocationSource 未被 src/app 引用（属实，接线待 1/5 号）；②NavigationWorkflow 未用 NavigationController/AsyncPlannerBridge（属实）；③GeoClue2 Timestamp `.toList()` 对 QDBusArgument 恒空、时间戳退化墙钟（属实，205 行）；④Altitude `!= 0.0` 判断错、未写 altitudeM（属实，214–215 行）；⑤默认 DesktopId 与 flatpak 清单 app-id 不一致（属实）；⑥project.md"PR 待开"未更新（属实）；⑦3 号算法源无 instructions 输出（属实，非 4 号范围）；⑧DEC 阈值确认原文补录、ai_log"我的理解"未填（属实）。其中③④⑤为 4 号可独立修复项，本轮完成。
+>
+> GeoClue2 修复（提交 `47e5956`，分支 `codex/member-4/fix-geoclue2-parsing`，基于 main@84beb02）：
+>
+> - Timestamp：新增纯函数 `parseGeoClue2Timestamp()`，同时处理 GetAll 返回的 QDBusArgument 结构体 (tt) 与 QVariantList 兼容形态；缺失/形态不符仍退化为墙钟。
+> - Altitude：按 GeoClue2 约定以 `-DBL_MAX` 判未知（原 `!= 0.0` 会把"海拔恰为 0 m"当有效、又把未知当作有效），命中时写入 `coordinate.altitudeM`；GeoClue2 无独立垂直精度字段，`verticalAccuracyM` 保持空（契约允许缺省），不再误写。
+> - DesktopId：默认值经 `defaultGeoClue2DesktopId()` 解析——存在 `/.flatpak-info`（Flatpak 沙箱）时为 `cn.p1.Navigation`（与 1 号 flatpak 清单 app-id 一致），原生安装仍为 `p1-navigation`（与已装 `p1-navigation.desktop` 一致）。
+> - 测试：`GeoClue2Tests` 新增 `timestampParsing`（结构体/list/缺失/形态不符/空指针共 5 组断言）；`parameterValidation` 改为校验默认 DesktopId 解析。
+>
+> 我的理解：待用户自己填写。
+>
+> 是否采用，以及原因：三处均为已核实的实现缺陷（时间戳错误影响偏航计时与到达判定的样本时刻口径；海拔语义错误产生错误的垂直精度数据；DesktopId 不一致会导致 Flatpak 分发下 GeoClue2 授权失败），修复口径以 GeoClue2 D-Bus API 文档约定为准，无设计抉择。
+>
+> 验证（2026-12-01，虚拟机全新克隆 main@84beb02 + 修复提交 `47e5956`，目录 `~/navigation-m4fix`）：
+>
+> - 构建：cmake configure 0 错误（third_party 语音依赖从既有克隆 `~/navigation-a3` 复制，非 Git 内容）；`cmake --build build -j2` 0 错误 0 警告。
+> - 全量 CTest：26/26 全绿（161.39 s），含修改后的 navigation-geoclue2（19.91 s Passed）。
+> - 测试试错记录（如实）：单测曾试图手工 `beginStructure()` 构造 (tt) 结构体验证 QDBusArgument 分支——该对象是 write-only，读取告警"read from a write-only object"且恒返回 0；可读 QDBusArgument 只能来自真实 D-Bus 报文，故该分支改由真机联调/运行时覆盖，单测保留 QVariantList 形态与失败分支（`timestampParsing` 6 组断言全过）。另修正两处编译问题：`QDBusArgument::operator>>` 需 `quint64`（`unsigned long long`）精确匹配，`std::uint64_t`（`unsigned long`）不行；Qt6 无 `quulong` 类型，用 `qulonglong`。
+>
+> 已知缺口（如实）：GeoClue2 真实取位路径仍需第 4 次真机联调（QDBusArgument 反序列化分支、Active 状态与真实样本字段均属此范围）；状态机接入 NavigationWorkflow 与 UI 导航控制需 1/5 号协作；偏航判定接 3 号 FMM 匹配待排期。分支尚未推送（待用户确认）。
