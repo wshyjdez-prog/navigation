@@ -1,6 +1,6 @@
 # P1 Linux 导航应用：总体规划与实现状态
 
-最后更新：2026-11-27（Asia/Shanghai）。组员：1、2、3、4、5。
+最后更新：2026-12-01（Asia/Shanghai）。组员：1、2、3、4、5。
 
 当前轨迹点增量（2026-11-27，1 号；匹配算法属 3 号，未改）：地图右键新增“设为轨迹点（第 N 个）”，地图菜单新增“导出轨迹点…”（`latitude,longitude` CSV）、“进行地图匹配”、“清除轨迹点”。匹配复用真实 FMM/HMM；轨迹点超出已加载区域时，自动加载其外框 + 1 km 的道路。湖北真实数据 6/6 成功，偏离真实路线中位 0 m；单次约 47 s，主要是 UBODT 预计算。`map.track` 改回 design.md 的绿色。根 CTest 23/23。详见下方 2026-11-27 记录。
 
@@ -9,6 +9,8 @@
 当前导航展示增量（2026-11-25，5 号，第 3 次作业本人部分）：地图页已消费 `NavigationWorkflow` 中的真实 A* 路线，生成来源强制为 `mock` 的 `NavigationSnapshot`，用于第三次作业模拟回放演示。当前位置沿路线移动并显示方向标记；LinuxRenderer 同步展示转向、速度、剩余距离和预计剩余时间；底部控制栏支持开始、暂停/继续、停止及 1×/2×/4× 回放，到达后可重新回放。2026-11-28 将模拟导航中的距离、线路插值和方位角改为开源 **Boost.Geometry 1.83 geographic Vincenty** 策略，删除手写经纬度近似公式；A* 仍使用 3 号接入的 Boost.Graph。新增 `src/ui/map/NavigationSimulation.*` 与导航模拟测试。统一 Ubuntu / Boost 1.83 编译与桌面运行待复验；为缺少语音资源时增加 `P1_BUILD_VOICE=OFF`，默认仍构建完整语音模块。详见 [导航仪表盘说明](docs/assignment-3-navigation-ui.md)。
 
 当前语音增量（2026-11-23，1 号，第 3 次作业本人部分）：新增语音 PAL **LinuxVoiceAdapter**——`libp1_voice.so` 只导出纯 C ABI（`include/contracts/VoiceFfi.h`，10 个 `p1_voice_*` 函数），speak() 调本地 **Piper** 中文 TTS、listen() 调本地 **Vosk** 普通话 ASR，回调只在分发线程串行送达核心层，销毁后零回调；Qt 侧 `VoiceService`/`VoiceNavigationBridge` 把引导播报、偏航/到达打断、语音指令接到 4 号 `NavigationController` 契约；新增“语音助手”页面、麦克风探测与应用内同意、Flatpak 权限声明模板、离线语音资源安装（`share/p1-navigation/voice`）。G10（X09）无接口，按组员 1 要求以开源本地语音代替。后端按 `DEC-20261123-1-voice-backend-01` 对 espeak-ng+Vosk / speech-dispatcher+Vosk / Piper+whisper.cpp 实测后，组员 1 选定 **Piper+Vosk**，其余已清理。根 CTest 22/22。**虚拟机无声卡/麦克风，真人语音与扬声器听感未测；4 号状态机尚未实现，桥接用契约 Fake 验证**；Navit 对标部分完成（`NAVIT-20261123-1-voice-01`）。详见 [语音适配说明](docs/voice-adapter.md) 与下方 2026-11-23 记录。
+
+当前存储增量（2026-12-01，2 号，第 3 次作业本人部分）：新增 **StorageAdapter** 存储 PAL——`p1_storage`（SQLite 用户偏好/收藏/历史 + 本地文件系统离线包）、`p1-storage-cli`（info/packages/prefs/favorites/history/bench）、`p1-storage-tests`，契约 `include/contracts/StorageAdapter.h` 与 `StorageTypes.h`。离线包采用目录 + `manifest.json`（schema `p1-offline-package/1`，逐文件长度/SHA-256），安装走暂存目录 + 原子改名，bundled 包随 `cmake --install` 安装到 `share/p1-navigation/offline`；示例 `demo-basemap` 为合成数据。本机 Windows/Qt 6.11 预检 **20/20 通过、0 warning**，安装分发与 CLI 冒烟通过，真实 `test.osmx`（49,356,479 B）已用 CLI 打包/校验/安装冒烟；**统一 Ubuntu 24.04 / Qt 6.4.2 构建与 CTest 未执行**，大包未提交、未与 `OsmxParser` 做消费联调，G7/X07 下载/增量更新与页面接入未完成，模块保持进行中。Navit 对标受阻（`NAVIT-20261201-2-storage-adapter-01`）。详见 [存储适配说明](docs/storage-adapter.md)。
 
 当前面名称增量（2026-11-11，1 号；影响 5 号渲染）：地图面图层显示名称，随 XYZ 金字塔分级出现。名称在建索引时取面内最远点，严格避让后写入瓦片，跨瓦片无缝。按 `DEC-20261111-1-area-labels-01` 对 A 瓦片内烘焙和 B 帧级叠加做了实测，组员 1 最终选 A，B 已清理。统一基线虚拟机根 CTest 19/19；湖北真实数据下热帧约 2–20 ms，索引因名称增加约 1.6 s。Navit 渲染对标受阻未测（`NAVIT-20261111-1-area-labels-01`），整体保持进行中。同日修正道路名：道路名并入同一套严格避让，相距 < 256 px 的同名标注只显示一个。同日修复拖动/缩放时的边缘空白：按 `DEC-20261111-1-edge-loading-01` 比较了 A 外扩帧+渐进+粗底图与 B 后台预取环，组员 1 选 A，B 已清理（见下方边缘加载记录）。同日新增地图菜单“地图清晰度 高/中/低”（瓦片密度 2×/1.5×/1×，默认低，见下方清晰度记录）。同日新增“路线模式：一般/行车”，行车模式按 Navit 0.5.7 car 配置排除人行道等非机动车道路（`DEC-20261111-1-route-mode-01`，影响 3/4 号）。同日起跨城远距离路线改用仿 Navit 的分级路网（`DEC-20261111-1-long-route-01`，本次忽略对比）。同日新增兴趣点搜索（右上角按钮、最近 20 个、点击看信息、右键“到这去”）与起终点吸附虚线；POI 名称索引按 `DEC-20261111-1-poi-index-01` 比较三种组合后选 B 内存单字倒排（影响 2 号）。同日补充：导入后对同名且相距 ≤ 100 m 的 POI 合并为一点（`DEC-20261111-1-poi-dedup-01`，湖北合并 3,023 个，旧缓存在搜索时套用同一规则），结果改为紫色定位针并显示名称前 5 个字。旧金字塔缓存升级为 `xyz-v4-labels2` / `raster-style5-labels`，会自动重建。详见下方 2026-11-11 面名称记录。
 
@@ -37,7 +39,7 @@ PDF 总任务中的“适配四大平台”未列出平台清单；本组明确�
 | IDE/构建 | Qt Creator；GCC/G++ 13.3.0；CMake 3.28.3；完整 CMake 工程 | 1 号 GCC/G++ 13.3.0、CMake 3.28.3 与 Qt Creator 专用 Kit 已验证；独立检查工程构建通过；4 号 GCC/G++ 13.3.0、CMake 3.28.3、Ninja 1.11.1 已核对，构建与 ctest 通过 |
 | 渲染 PAL | LinuxRenderer；瓦片、路线、标记及异步绘制 | 绘制接口、上下文/线程约束由 5 号落实；OpenGL 路线需验证上下文与驱动 |
 | 语音 PAL | LinuxVoiceAdapter；本地 TTS 与本地 ASR、中文环境、FFI 回调 | 2026-11-23 已实现：Piper 2023.11.14-2（zh_CN-huayan-medium）+ Vosk 0.3.45（vosk-model-small-cn-0.22），C ABI `VoiceFfi.h`；依赖由 `tools/fetch-voice-deps.sh` 按 SHA256 准备，系统包只需 `libpulse-dev`。本机虚拟机无声卡/麦克风，真实音频设备未验证 |
-| 存储 PAL | StorageAdapter；SQLite 与本地文件系统 | schema、SQLite 接入、事务/路径与离线包格式由 2 号确认 |
+| 存储 PAL | StorageAdapter；SQLite 与本地文件系统 | 2026-12-01 已实现 `p1_storage`（SQLite 用户数据 + 离线包安装/读取/校验，随 `cmake --install` 分发）；本机 Qt 6.11 预检 20/20、0 warning，统一 Ubuntu/Qt 6.4.2 复验未执行；G7/X07 下载/增量更新协议待确认 |
 | 定位 PAL | LocationAdapter；GeoClue2 | 服务与权限/应用标识配置、回调与拒绝访问处理由 4 号验证 |
 | 权限与分发 | 声明 LOCATION/MICROPHONE 权限；离线数据包随应用分发 | 1 号汇总分发配置，4 号负责定位、1 号负责麦克风；按目标发行版/打包方式确认具体声明与授权机制，不能把两个名称当作通用 Linux 配置键。2026-11-23：原生安装用应用内同意+运行时探测；Flatpak 模板声明 `--socket=pulseaudio` 与 GeoClue2（未构建验证）；桌面入口 `p1-navigation.desktop`；语音资源随 `cmake --install` 安装。地图离线包（2 号/G7）仍待办 |
 | 版本控制 | Git / GitHub；UTF-8 文档 | origin 为 https://github.com/wshyjdez-prog/navigation.git |
@@ -179,7 +181,7 @@ FFI 是 PDF 明确要求，不能因主体为 C++ 就静默省略；1、4 号与
 | Qt 工程/框架/CMake | 1 | 进行中 | 真实源码与更新 Linux 包已产出；offscreen/Wayland 测试各 8/0，常规桌面与文件选择已补测；高 DPI/200% 字号和完整人工键盘验收仍待进行 |
 | 第二次作业应用集成 | 1 汇总，2/3/4/5 协作 | 进行中 | 五人源码已共同装配，Ubuntu CTest 17/17、Wayland UI 13/13、OSMX 页面4/4；真实 A* 桥与 FMM 调用层进入根构建。算法调用页/监控和生产数据转换未贯通；见 docs/assignment-2-team-integration.md |
 | 窗口/导航/主题/公共组件基线 | 1 | 已完成（基础子项） | 真实 Wayland 桌面启动、屏幕适配、主题/组件与文件选择回传通过；源码、双平台测试、实际桌面截图与安装入口见框架说明；不包含真实导入和完整缩放验收 |
-| 数据导入/StorageAdapter/离线包 | 2（1 号整合） | 进行中 | 标准 OSM/PBF 与 OSMX 均进入根工程，Ubuntu 导入/缓存/重开测试通过；真实 OSMX 样例本次缺失跳过，完整存储及 G7/X07 离线包仍待办。**2026-11-11**：标准 OSM 改为 libosmium 提取 POI/道路/面（schema 2，POI 不上图），云端容器根 CTest 19/19；统一虚拟机复验、真实 PBF、Navit 对标（NAVIT-20261111-1-osm-feature-import-01）未完成，旧缓存需重新导入，见 docs/osm-import.md |
+| 数据导入/StorageAdapter/离线包 | 2（1 号整合） | 进行中 | 标准 OSM/PBF 与 OSMX 均进入根工程，Ubuntu 导入/缓存/重开测试通过；真实 OSMX 样例本次缺失跳过，完整存储及 G7/X07 离线包仍待办。**2026-11-11**：标准 OSM 改为 libosmium 提取 POI/道路/面（schema 2，POI 不上图），云端容器根 CTest 19/19；统一虚拟机复验、真实 PBF、Navit 对标（NAVIT-20261111-1-osm-feature-import-01）未完成，旧缓存需重新导入，见 docs/osm-import.md。**2026-12-01**：StorageAdapter 存储 PAL 已实现（SQLite 用户数据 + 本地文件系统离线包、随应用安装分发、用户偏好/收藏/历史），本机 Qt 6.11 预检 20/20、0 warning、安装与 CLI 冒烟通过；统一 Ubuntu 复验未执行，G7/X07 下载/更新协议仍待确认，见 docs/storage-adapter.md |
 | C++ A*/HMM/性能页 | 3（1/4 号整合） | 进行中（第三次作业独立审核 PASS WITH NOTES） | 连续 FMM、同一触发帧的匹配起点、有向入边重算及资源恢复已验收。Ubuntu 根 CTest 23/23、独立算法 5/5、连续导航 3/3；实采定位和真实湖北连续导航待验收 |
 | LocationAdapter/导航/G6 联调 | 4 | 进行中 | 位置源契约、固定轨迹读取与 Mock 回放已完成；main（`9cc04b1`）Linux 复验通过（ctest 7/7）。**第二次作业对接层已交付（2026-11-01）**：`AsyncPlannerBridge`（QThread+Worker 线程化对接，落实契约"计算不阻塞 UI"）、`StubRoutePlanner`（确定性桩，延迟/失败/取消可注入）、`RecordingController`（验证桩）、`p1-planner-demo` 与 7 例集成测试；虚拟机实测 configure/build 零警告、全量 ctest **9/9**（新增 navigation-integration、navigation-planner-demo）。接口选择见 DEC-20261101-4-planner-bridge-interface-01（契约先行，3 号真实 A*/HMM 实现既定 `RoutePlanner` 接口即插即换）、DEC-20261101-4-async-model-01（本次忽略）。Navit 对标受阻未测（NAVIT-20261101-4-planner-bridge-01）。**第三次作业已交付（2026-11-26）**：`NavigationStateMachine` 五态状态机照契约第⑤节转换表逐条实现（requestId 单调生成、陈旧结果丢弃、stop 静默、引导推进、剩余距离/时长推算），`OffRouteDetector` 落实第⑥节策略（>15 m 且 ≥3 s ≥3 帧判偏航；重算 10 s 最小间隔、在途单请求、按样本时间戳）；补定阈值见 `DEC-20261126-4-state-machine-01`（到达 25 m、定位丢失 30 s 中止、精度 >50 m 不参与判定、回归对称判定）；`GeoClue2LocationSource`（src/pal/linux/location，权限拒绝/服务不可用可验证，Qt6::DBus 缺失自动跳过）。虚拟机全新构建 0 错误、根 CTest 全绿 25/25（新增 navigation-state 30 例 / navigation-state-demo / navigation-geoclue2）；**2026-12-01 已对齐新 main 复验**：rebase 到 3d2b513（新提交 528dee3），全新构建 212 目标 0 错误、全量 CTest 26 项（导航相关 14/14 全过；voice-adapter 冷启动超时为 1 号模块既有 flake，复跑通过）；并完成 1 号 roadmodel 开源化的评审（通过，无阻塞，见 2026-12-01 记录）。缺口：GeoClue2 真实取位需第 4 次真机联调，G6 正式联调报告属第 4 次，1 号语音桥接接入实测待集成。 |
 | LinuxRenderer/地图/仪表盘 | 5（1 号整合复验） | 进行中 | 异步 Qt 渲染与 MapPage 在统一 Ubuntu 测试和真实 Wayland 首帧/截图通过；输入仍为 Mock，真实数据、仪表盘及 OpenGL ES 未验收。**2026-11-11**：金字塔瓦片增加分级面名称（方案 A，DEC-20261111-1-area-labels-01），根 CTest 19/19；Navit 渲染对标受阻（NAVIT-20261111-1-area-labels-01）；同日修复拖动/缩放边缘空白（方案 A 外扩帧+渐进+粗底图，DEC-20261111-1-edge-loading-01）；新增地图清晰度高/中/低（NAVIT-20261111-1-map-clarity-01） |
@@ -558,3 +560,31 @@ Navit 对标报告 ID、双方基线、主要差异、限制/未测或不适用�
 - FMM 会话资源增加首次结构校验、独立内容核验和有限重建。6 秒健康组继续用原资源，损坏组退役后切换新目录，均由真实 FMM 动态验收。保持 3/4 号公共接口及既有核心算法。
 - 有向入边尾段纳入发布路线和里程。75 m、55 m 两组在超过冷却后均只重算一次，40 m 停车与跨短边回归通过。
 - 最终独立审核结论为 **PASS WITH NOTES**。Ubuntu 24.04 干净构建中，根 CTest 23/23、独立算法 5/5、连续导航 3/3（修复回归入口内 21 组业务用例），官方三条 FMM 轨迹均通过。真实 OSMX 可选文件未提供，真实湖北连续导航与实采 GPS 仍待验收。使用和回归入口见 [FMM 接入说明](src/algorithms/FMM_INTEGRATION.md)。AI 日志 31。
+
+### 2026-12-01：StorageAdapter（SQLite + 本地文件系统、离线包随应用分发）
+
+- 日期 / 模块 / 负责人 / 状态：2026-12-01 / StorageAdapter 存储 PAL、离线包、用户本地数据 / 2 号 / **进行中**（本机预检通过；统一 Ubuntu 24.04 / Qt 6.4.2 构建与 CTest 未执行，G7/X07 下载/更新协议待确认）。
+- 已实现能力与正式入口：
+  - `p1_storage`（STATIC，`src/pal/linux/storage/`）：SQLite 封装（事务、`busy_timeout=5000`、WAL、`user_version` schema 1、完整性检查）+ 离线包仓库（列表、清单读取、`readResource`/`resourcePath`、安装/覆盖/删除/逐文件 SHA-256 校验）+ 用户偏好/收藏/历史 CRUD。
+  - 公共契约：`include/contracts/StorageAdapter.h`（`StorageAdapter`/`OfflineStore`/`UserStore`）、`include/contracts/StorageTypes.h`（值类型、错误码、回调、目录布局）。
+  - `p1-storage-cli`：`info`、`db integrity`、`packages list/info/read/install/remove/verify/create`、`prefs`、`favorites`、`history`、`bench`。
+  - `p1-storage-tests`：CTest `storage-adapter`，18 个测试槽；根 CMake 已加入 `add_subdirectory(src/pal/linux/storage)`。
+  - 随应用分发：`resources/offline/demo-basemap/`（**合成数据**，3 文件/1430 B），`cmake --install` 安装到 `<prefix>/share/p1-navigation/offline`；运行期按 `<exe>/../share/p1-navigation/offline` 搜索。
+- 接口与数据约定：
+  - 包目录 + `manifest.json`（schema `p1-offline-package/1`）；`id` `[A-Za-z0-9_-]{1,64}`；包内路径只允许 POSIX 相对路径；逐文件 `bytes` + SHA-256；`versionCode` 由版本推导或显式给出。
+  - 安装：`.staging-*` 暂存 → 逐文件流式复制并校验 → 规范化清单 → 可选二次校验 → 原子改名；覆盖时旧目录先改名为 `.backup-*`，失败回滚；取消/失败清理暂存。bundled 包只读，`removePackage()` 返回 `PermissionDenied`。
+  - 用户数据：SQLite `storage.db`，表 `preferences(scope,key,value,updated_at)`、`favorites(id,name,address,lat,lon,note,created_at,updated_at)`、`history(id,kind,label,has_position,lat,lon,payload,occurred_at)`；WGS84 度、Unix 毫秒；文本/坐标有校验，SQL 预编译绑定，多线程调用由内部互斥串行化。
+  - 不解析地图、不做坐标转换、不做 UI；消费者用 `resourcePath()` 交给既有 OSMX/标准 OSM 读取路径，符合“禁止直接读其他模块数据库内部表”的边界。
+- 跨组方案及版本：X07/G7 未确认，本模块只实现本地包分发与安装/替换，不声称 G7 下载/增量更新/回滚；X01 沿用既有标准 OSM 方案 B；未新增外部依赖（`Qt6::Core` + 系统 `SQLite3`，不引入 Qt SQL 插件）。
+- 测试操作与结果：
+  - 环境：Windows 11 / Qt 6.11.0 / MinGW GCC 13.1.0 / CMake 3.30 / SQLite 3.35.5 / Debug（**开发机预检，非验收**）。
+  - 独立预检工程 `build-storage-precheck/`：configure/build 退出码 0，`-Wall -Wextra -Wpedantic` **0 warning**；CTest **1/1**，`p1-storage-tests` **20 passed / 0 failed / 0 skipped**（含 init/cleanup）。
+  - `cmake --install --prefix <temp>`：`bin/p1-storage-cli.exe`、`include/p1-navigation/Storage*.h`、`share/p1-navigation/offline/demo-basemap` 安装成功；安装后 CLI 能列出/校验示例包。
+  - CLI 冒烟：`info`、`packages list/verify/read/install`、`prefs set/get`、`favorites add`、`history add`、`bench` 均退出码 0。
+  - Navit 对标：`NAVIT-20261201-2-storage-adapter-01`（受阻/未测；无统一 VM、Navit 基线未建立、未用真实 `test.osmx`）。
+- 未实现 / 未验证：
+  - 统一 Ubuntu 24.04 / Qt 6.4.2 的配置、构建、CTest 与桌面安装未执行；不能标“已完成”。
+  - 真实 `test.osmx`（49,356,479 B，SHA-256 `a9c4d90b…6467`）已用 `packages create` 打包、`verify` 校验、`install` 安装（单次 0.77/0.40/0.65 s，Windows 热缓存，非基准；大包未提交）；未与 `OsmxParser` 做包内文件消费联调；峰值 RSS、磁盘体积、加载延迟未测。
+  - G7/X07 下载/增量更新/回滚、多进程安装锁、缓存配额/淘汰、应用页面接入（1 号）、导入缓存迁移均未做。
+- 下一步：在统一虚拟机按 `docs/storage-adapter.md` 第 10.2 节复验并保存日志；用 `p1-storage-cli packages create` 打包真实数据后验证 `cmake --install` 分发；与 1 号确认用户页接入，与 3/5 号确认 `resourcePath()` 消费方式；待 G7 交付后适配下载/更新协议。
+- 关联记录：`NAVIT-20261201-2-storage-adapter-01`、AI 日志 33。不涉及关键算法抉择（未做多方案算法试验，未实现缓存淘汰）。

@@ -19,6 +19,8 @@ option(P1_BUILD_VOICE "Build LinuxVoiceAdapter and the voice-assistant page" ON)
 if(P1_BUILD_VOICE)
     add_subdirectory(src/pal/linux/voice)
 endif()
+# 2 号：StorageAdapter（SQLite + 本地文件系统，离线包随应用分发）。
+add_subdirectory(src/pal/linux/storage)
 # 4 号：GeoClue2 定位适配器（LocationAdapter，Qt6::DBus 不可用时自动跳过）。
 add_subdirectory(src/pal/linux/location)
 

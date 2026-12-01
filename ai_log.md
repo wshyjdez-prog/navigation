@@ -36,6 +36,7 @@
 | 30 | 3 | Codex 桌面应用 | 具体模型及应用版本未记录 | 本机代码编辑、VirtualBox Ubuntu 构建与 CTest | 连续 FMM 匹配、偏航重算、后台错误恢复 |
 | 31 | 3 | Codex 桌面应用 | 具体模型及应用版本未记录 | 本机代码编辑、VirtualBox Ubuntu 构建与 CTest | 第三次作业独立审核后的正确性修复 |
 | 32 | 5 | Codex 桌面应用 | 具体模型及应用版本未记录 | 桌面对话、基于最新 main 重新适配、开源算法替换、代码审阅 | 第二次/第三次开源算法审查；模拟导航改用 Boost.Geometry Vincenty，并保留 3 号 Boost.Graph A*/FMM |
+| 33 | 2 | DeepSeek Harness（Web GUI） | deepseek-flash；应用版本未记录 | 桌面对话、本机代码编辑、Windows Qt 6.11/MinGW 预检构建与 CTest、`cmake --install` 分发验证 | 第三次作业 StorageAdapter：SQLite 用户数据、离线包格式/安装/校验/随应用分发、CLI 与 Qt Test |
 
 ## 1. AI使用详情
 
@@ -1769,3 +1770,37 @@ AI回答（关键片段）：
 是否采用，以及原因：已采用并基于最新 `main` 重写；采用原因待用户自己填写。
 
 对本组的实际价值：`NavigationSimulation` 的球面距离、沿线位置和方位角改由 Boost.Geometry 1.83 的 geographic Vincenty 策略计算，删除手写 `111195.08 m/度` 近似与线性插值；路线仍来自 3 号 Boost.Graph A*，地图匹配仍来自 3 号 FMM/HMM。新增球面路线长度测试并保留暂停/倍速/到达测试。限制：需要统一 Ubuntu / Boost 1.83 环境重新编译确认；4 号真实导航状态机仍未完成。
+
+
+### 对话 33：第三次作业 StorageAdapter（SQLite + 离线包随应用分发）
+
+对话编号：33（组员 2；原提交编号 27；记录 ID：`20261201-member2-storage-adapter-01`）
+
+日期：2026-12-01（Asia/Shanghai）。
+
+场景：组员 2 完成第三次作业本人部分，明确只做 StorageAdapter（SQLite + 本地文件系统、离线资源读写、离线包随应用打包分发），不开发语音/定位/导航 UI/偏航/状态机/模拟导航；G7/X07 下载协议未确认。
+
+工具：DeepSeek Harness（Web GUI）；模型 deepseek-flash；应用版本未记录。使用方式：本机代码编辑、Windows Qt 6.11/MinGW 预检构建与 CTest、`cmake --install` 前缀验证、CLI 冒烟。
+
+提示词：
+
+```text
+当前工作目录：D:\Navigation\example\share_for_ubuntu
+工作区内容：navit文件夹（开源参考，禁止修改）、navigation文件夹（目标项目，仅在此修改代码）、test.osmx数据文件
+项目固定运行环境：Ubuntu 24.04 (noble) x86_64，gcc/g++-13.3.0，cmake 3.28.3，Qt 6.4.2
+我是2号组员，只需要完成我的任务，不用管其他组员的部分                                                                            【本次开发任务】 实现 StorageAdapter 存储适配层                                                                                              1. 底层存储介质：SQLite数据库 + 本地文件系统                                                                                                       2. 功能范围：离线资源的读写管理；离线数据包跟随应用打包、分发                                                                             3. 开发边界：只完成StorageAdapter模块，不开发语音、定位、导航UI、偏航重算、导航状态机、模拟导航等其他模块                                                                                                                                     【交付要求】 在navigation目录下输出可编译集成的StorageAdapter源码，适配本项目CMake构建体系，可在指定Ubuntu环境正常编译；支持离线数据包随程序打包分发，封装好离线资源读取、写入接口。
+```
+
+AI回答：
+
+> 新增 StorageAdapter 存储 PAL：`p1_storage`（SQLite 用户偏好/收藏/历史 + 本地文件系统离线包）、公共契约 `StorageAdapter.h`/`StorageTypes.h`、`p1-storage-cli`、`p1-storage-tests`；离线包为目录 + `manifest.json`（`p1-offline-package/1`，逐文件长度/SHA-256），安装走暂存目录 + 原子改名，示例 `demo-basemap` 随 `cmake --install` 安装到 `share/p1-navigation/offline`。
+
+> 本机 Windows/Qt 6.11 预检：clean build 退出码 0、`-Wall -Wextra -Wpedantic` 0 warning；`p1-storage-tests` 20 passed / 0 failed / 0 skipped，CTest 1/1；安装后 CLI 能从 `share` 发现并校验 `demo-basemap`。
+
+> 限制：统一 Ubuntu 24.04 / Qt 6.4.2 构建与 CTest **未执行**；真实 `test.osmx` 只做了打包/校验/安装冒烟（未与 `OsmxParser` 消费联调、大包未提交）；G7/X07 下载/增量更新协议未确认，本模块不替代它。
+
+我的理解：待用户自己填写。
+
+是否采用，以及原因：已实现于本机工作区（未提交/未推送）；采用原因待用户自己填写。统一 Ubuntu 环境未验证，不能据此标“已完成”。
+
+对本组的实际价值：交付可编译集成的 StorageAdapter 源码与 CMake 目标，封装离线资源读取（`readResource()`/`resourcePath()`）、安装/替换/删除/校验（SHA-256 + 原子发布）与用户偏好/收藏/历史 SQLite CRUD；提供建包/诊断 CLI 和 `cmake --install` 分发规则，示例包可直接演示“随程序打包分发”；18 个测试槽（Qt Test 统计 20 passed，含 init/cleanup）覆盖非法清单、路径穿越、篡改、取消、覆盖、只读 bundled 包、损坏数据库和多线程访问。本机 Qt 6.11 预检 0 warning，统一 Ubuntu/Qt 6.4.2 构建、真实 `test.osmx` 消费联调、RSS/磁盘/延迟测量和 G7 协议仍未完成；Navit 对标 `NAVIT-20261201-2-storage-adapter-01` 受阻（未测）。

@@ -44,6 +44,10 @@ cmake --build build -j1
 只验证地图、A*/FMM 和导航仪表盘、暂时没有语音资源时，可在首次配置命令末尾加
 `-DP1_BUILD_VOICE=OFF`。此时“语音助手”入口禁用，其他导航功能不受影响；默认仍构建完整语音模块。
 
+## 第三次作业：存储适配（StorageAdapter）
+
+2 号新增存储 PAL `p1_storage`：SQLite 保存用户偏好/收藏/历史，本地文件系统保存离线资源包；离线包用目录 + `manifest.json`（逐文件长度/SHA-256），安装走暂存目录 + 原子改名，`cmake --install` 把 `resources/offline/` 安装到 `share/p1-navigation/offline` 随程序分发。公共契约见 `include/contracts/StorageAdapter.h`，命令行 `p1-storage-cli`（info/packages/prefs/favorites/history/bench），CTest `storage-adapter`。**本机 Qt 6.11 预检 20/20、0 warning；统一 Ubuntu/Qt 6.4.2 构建与 CTest 尚未执行**，G7/X07 下载/更新协议待确认。详见 [存储适配说明](docs/storage-adapter.md)。
+
 ## 统一开发环境
 
 五人统一在 **Linux 桌面虚拟机**中开发和验证：Ubuntu Desktop **24.04 LTS（noble，amd64）**、Qt **6.4.2**、GCC/G++ **13.3.0**、CMake **3.28.3**（C++17）。安装、版本核对与复现步骤见 [统一开发环境](docs/development-environment.md)。1 号本机已完成虚拟机安装、版本核对、Qt 桌面窗口与 Qt Creator 构建验证；其他成员待复现，见 [实测记录](docs/environment/member-1-2026-10-26.md)。
