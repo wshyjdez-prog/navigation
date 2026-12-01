@@ -920,7 +920,8 @@ private slots:
         QCOMPARE(requests.count(),1);
         const auto request = qvariant_cast<contracts::RerouteRequest>(requests[0][0]);
         QCOMPARE(request.destination.longitudeDeg,114.306);
-        QCOMPARE(request.currentPosition.latitudeDeg,parallelLat);
+        // Matched point round-trips through the RoadModel tmerc projection (sub-millimetre error).
+        QVERIFY(std::abs(request.currentPosition.latitudeDeg-parallelLat)<1e-7);
         const auto result = qvariant_cast<contracts::RoutePlanResult>(results[0][0]);
         QVERIFY2(result.route.has_value(),qPrintable(results[0][1].toString()));
         QCOMPARE(result.requestId,request.requestId);
