@@ -1,0 +1,112 @@
+#pragma once
+// 4 号第 3 次作业：导航会话封装（任务书"模拟导航演示"的应用侧落点）。
+//
+// 职责：把既有交付件装配成一条可驱动的数据流——
+//   路线请求 → RoutePlanner（AsyncPlannerBridge 后台线程）→ 状态机采纳
+//   → 定位源（Mock 回放 / 外部源如 GeoClue2）→ locationUpdated
+//   → 匹配结果回流（3 号 MapMatcher，经 mapMatchRequested/mapMatchReady）
+//   → 状态机推进 → snapshotUpdated/guidanceUpdated 供 UI（5 号）消费。
+//
+// 设计约束：
+//   - 本类只做装配与转发，不新增任何导航行为：五态转换、偏航判定、重算去重
+//     全部在 NavigationStateMachine（契约第 ⑤⑥ 节）；回放语义在 MockLocationSource；
+//     线程模型在 AsyncPlannerBridge。偏离量计算不归本类（3 号边界）。
+//   - 所有权：状态机、桥、Mock 源由会话拥有；外部定位源不取得所有权（契约 ②）；
+//     经 usePlanner() 注入的规划器所有权随桥回收。
+//   - 线程：与契约一致，只能在所属（GUI）线程调用。
+//
+// 暂停语义（两层同时生效，演示口径"暂停/加速/回放"）：
+//   pause() = 暂停回放发帧（MockLocationSource::pause）+ 暂停导航引导推进
+//             （NavigationController::pause，仅 Navigating/OffRoute 可暂停）；
+//             两层均不可暂停时返回 false。resume() 反向，先恢复引导再恢复回放。
+//   单步 stepOnce() 暂停期间仍可发帧（回放层语义），导航层按样本照常推进。
+//
+// 来源切换 setSource()：切换到 External 时不取得所有权、不停止外部源（契约 ②：
+// 定位源可与导航解耦常开）；切换回 Mock 时先停回放再接回。切换不产生导航事件，
+// 状态机的接线经 attachLocationSource() 幂等替换。
+#include "contracts/LocationSource.h"
+#include "contracts/NavigationController.h"
+#include "navigation/AsyncPlannerBridge.h"
+#include "navigation/FixedTrackLoader.h"
+#include "navigation/MockLocationSource.h"
+#include "navigation/NavigationStateMachine.h"
+#include "navigation/StubRoutePlanner.h"
+
+#include <QPointer>
+
+namespace p1::navigation {
+
+class NavigationSession final : public QObject {
+    Q_OBJECT
+public:
+    // 定位来源：Mock（默认，轨迹回放）或 External（外部注入的 LocationSource，
+    // 如 src/pal/linux/location/ 的 GeoClue2LocationSource，由调用方持有）。
+    enum class LocationMode { Mock, External };
+
+    explicit NavigationSession(QObject* parent = nullptr);
+    ~NavigationSession() override;
+
+    // ── 装配 ────────────────────────────────────────────────────────────────
+    // 替换默认规划器（如 3 号 BoostRoutePlanner）。取得所有权并移入桥的后台线程；
+    // 只能调用一次，规划进行中/已发起规划后调用返回 false。
+    bool usePlanner(p1::contracts::RoutePlanner* planner);
+
+    // ── 模拟导航 ────────────────────────────────────────────────────────────
+    // 加载回放轨迹：仅 Mock 模式且回放未运行时有效（运行中拒绝，Mock 同规则）。
+    bool loadTrack(FixedTrack track);
+    // 一键开程：加载轨迹（可选）→ 状态机 start（发规划请求）→ 回放 start。
+    // 规划回流前的帧按转换表【Planning】行采纳为最新位置，不丢导航上下文。
+    // 返回状态机分配的 requestId（0 = start 被拒或轨迹未就绪）。
+    std::uint64_t startSimulated(const p1::contracts::RoutePlanRequest& request,
+                                 FixedTrack track = {});
+
+    // ── 导航控制（转发状态机契约方法） ──────────────────────────────────────
+    std::uint64_t start(const p1::contracts::RoutePlanRequest& request);
+    bool pause();  // 回放暂停 + 引导暂停（两层均不可暂停时返回 false）
+    bool resume();
+    void stop();   // 回放停止 + 导航中止回 Idle
+
+    // ── 回放控制（仅 Mock 模式有效；External 模式返回 false） ───────────────
+    bool setSpeed(double factor); // 倍速 [0.1, 32]
+    double speed() const;
+    bool seekTo(std::uint64_t trackFrame);
+    bool stepOnce();
+
+    // ── 定位来源切换 ────────────────────────────────────────────────────────
+    // Mock：先停回放再接回内部 Mock 源；External：external 须非空（不取得所有权，
+    // 调用方负责其生命周期至少覆盖会话使用期）。重复/非法调用返回 false 不改动。
+    bool setSource(LocationMode mode, p1::contracts::LocationSource* external = nullptr);
+    LocationMode locationMode() const { return mode_; }
+
+    // ── 匹配结果回流（3 号 MapMatcher 接线点；原样转发状态机） ─────────────
+    void mapMatchReady(const p1::contracts::MapMatchResult& result);
+
+    // ── 观测（转发状态机） ──────────────────────────────────────────────────
+    p1::contracts::NavigationStatus status() const;
+    bool paused() const;
+    std::uint64_t navigationId() const;
+    p1::contracts::NavigationSnapshot snapshot() const;
+
+    // Mock 源高级配置入口（精度阈值、步长等）；External 模式下仍可预配置。
+    MockLocationSource* mockSource() { return &mock_; }
+
+signals:
+    // 全部为状态机/回放信号的原样转发（装配层零加工）。
+    void statusChanged(p1::contracts::NavigationStatus status, bool paused);
+    void navigationEventOccurred(const p1::contracts::NavigationEvent& event);
+    void guidanceUpdated(const p1::contracts::GuidanceInstruction& instruction);
+    void snapshotUpdated(const p1::contracts::NavigationSnapshot& snapshot);
+    void navigationErrorOccurred(const p1::contracts::NavigationError& error);
+    void mapMatchRequested(const p1::contracts::MapMatchRequest& request);
+    void replayFinished(std::uint64_t sessionId); // Mock 源：轨迹播完（≠导航到达）
+
+private:
+    // 声明顺序即析构依赖：先 mock（停回放）→ 桥（退出工作线程、回收规划器）→ 状态机。
+    NavigationStateMachine controller_;
+    AsyncPlannerBridge bridge_;
+    MockLocationSource mock_;
+    QPointer<p1::contracts::LocationSource> externalSource_;
+    LocationMode mode_ = LocationMode::Mock;
+};
+
+} // namespace p1::navigation

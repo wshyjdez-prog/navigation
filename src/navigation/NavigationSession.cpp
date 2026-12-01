@@ -1,0 +1,155 @@
+// 4 号第 3 次作业：导航会话封装实现（见头文件设计说明）。
+#include "navigation/NavigationSession.h"
+
+namespace p1::navigation {
+
+using p1::contracts::LocationSource;
+using p1::contracts::LocationStatus;
+using p1::contracts::NavigationStatus;
+using p1::contracts::RoutePlanRequest;
+
+namespace {
+// 与 MockLocationSource::isRunning（私有）等价：运行中 = Starting/Active/NoFix。
+bool mockRunning(const MockLocationSource& mock) {
+    switch (mock.status()) {
+    case LocationStatus::Starting:
+    case LocationStatus::Active:
+    case LocationStatus::NoFix:
+        return true;
+    default:
+        return false;
+    }
+}
+} // namespace
+
+NavigationSession::NavigationSession(QObject* parent)
+    : QObject(parent),
+      controller_(this),
+      bridge_(&controller_, this),
+      mock_(this) {
+    // 默认规划器：StubRoutePlanner（确定性桩）；3 号真实规划器经 usePlanner() 替换，
+    // 控制器/桥/会话零改动（契约既定替换点）。
+    bridge_.attachPlanner(new StubRoutePlanner());
+
+    // 默认定位来源：内部 Mock 源。
+    controller_.attachLocationSource(&mock_);
+
+    // ── 信号原样转发（装配层零加工） ─────────────────────────────────────────
+    connect(&controller_, &p1::contracts::NavigationController::statusChanged,
+            this, &NavigationSession::statusChanged);
+    connect(&controller_, &p1::contracts::NavigationController::navigationEventOccurred,
+            this, &NavigationSession::navigationEventOccurred);
+    connect(&controller_, &p1::contracts::NavigationController::guidanceUpdated,
+            this, &NavigationSession::guidanceUpdated);
+    connect(&controller_, &p1::contracts::NavigationController::snapshotUpdated,
+            this, &NavigationSession::snapshotUpdated);
+    connect(&controller_, &p1::contracts::NavigationController::navigationErrorOccurred,
+            this, &NavigationSession::navigationErrorOccurred);
+    connect(&controller_, &p1::contracts::NavigationController::mapMatchRequested,
+            this, &NavigationSession::mapMatchRequested);
+    connect(&mock_, &MockLocationSource::replayFinished,
+            this, &NavigationSession::replayFinished);
+}
+
+NavigationSession::~NavigationSession() = default;
+
+bool NavigationSession::usePlanner(p1::contracts::RoutePlanner* planner) {
+    if (planner == nullptr) return false;
+    if (bridge_.inFlightCount() != 0 || controller_.currentRequestId() != 0) return false;
+    bridge_.attachPlanner(planner); // 桥取得所有权；只能调用一次
+    return true;
+}
+
+bool NavigationSession::loadTrack(FixedTrack track) {
+    if (mode_ != LocationMode::Mock) return false;
+    return mock_.setTrack(std::move(track));
+}
+
+std::uint64_t NavigationSession::startSimulated(const RoutePlanRequest& request,
+                                                FixedTrack track) {
+    if (mode_ != LocationMode::Mock) return 0;
+    if (!track.frames.empty()) { // 空轨迹 = 沿用已加载轨迹
+        if (mockRunning(mock_)) return 0;
+        if (!mock_.setTrack(std::move(track))) return 0;
+    }
+    const std::uint64_t requestId = controller_.start(request);
+    if (requestId == 0) return 0;
+    mock_.start();
+    return requestId;
+}
+
+std::uint64_t NavigationSession::start(const RoutePlanRequest& request) {
+    return controller_.start(request);
+}
+
+bool NavigationSession::pause() {
+    // 先停发帧（偏航/推进的输入源），再暂停引导推进（仅导航相关状态有效）。
+    const bool replay = mock_.pause();
+    bool nav = false;
+    const NavigationStatus s = controller_.status();
+    if ((s == NavigationStatus::Navigating || s == NavigationStatus::OffRoute) &&
+        !controller_.paused()) {
+        nav = controller_.pause();
+    }
+    return replay || nav;
+}
+
+bool NavigationSession::resume() {
+    // 反序：先恢复引导推进，再恢复发帧（保证恢复后首帧立即参与推进）。
+    bool nav = false;
+    if (controller_.paused()) nav = controller_.resume();
+    const bool replay = mock_.resume();
+    return nav || replay;
+}
+
+void NavigationSession::stop() {
+    mock_.stop();
+    controller_.stop();
+}
+
+bool NavigationSession::setSpeed(double factor) {
+    if (mode_ != LocationMode::Mock) return false;
+    return mock_.setSpeed(factor);
+}
+
+double NavigationSession::speed() const { return mock_.speed(); }
+
+bool NavigationSession::seekTo(std::uint64_t trackFrame) {
+    if (mode_ != LocationMode::Mock) return false;
+    return mock_.seekTo(trackFrame);
+}
+
+bool NavigationSession::stepOnce() {
+    if (mode_ != LocationMode::Mock) return false;
+    return mock_.stepOnce();
+}
+
+bool NavigationSession::setSource(LocationMode mode, LocationSource* external) {
+    if (mode == mode_ && mode == LocationMode::Mock) return false; // 无改动
+    if (mode == LocationMode::External && external == nullptr) return false;
+    if (mode == mode_ && mode == LocationMode::External && external == externalSource_)
+        return false; // 同源重复接线
+
+    if (mode == LocationMode::External) {
+        mock_.stop(); // 防双源并发发帧（sessionId 语义按源独立，混流会互相污染）
+        externalSource_ = external;
+    } else {
+        externalSource_ = nullptr; // 仅解除接线；外部源由调用方处置（契约 ② 解耦常开）
+    }
+    mode_ = mode;
+    controller_.attachLocationSource(mode == LocationMode::Mock ? &mock_ : external);
+    return true;
+}
+
+void NavigationSession::mapMatchReady(const p1::contracts::MapMatchResult& result) {
+    controller_.mapMatchReady(result);
+}
+
+NavigationStatus NavigationSession::status() const { return controller_.status(); }
+bool NavigationSession::paused() const { return controller_.paused(); }
+std::uint64_t NavigationSession::navigationId() const { return controller_.navigationId(); }
+p1::contracts::NavigationSnapshot NavigationSession::snapshot() const {
+    return controller_.snapshot();
+}
+
+} // namespace p1::navigation

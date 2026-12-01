@@ -18,7 +18,10 @@ add_library(p1_navigation STATIC
     RecordingController.h
     # 第 3 次作业：正式状态机与偏航去抖器（均含 Q_OBJECT）。
     NavigationStateMachine.h
-    OffRouteDetector.h)
+    OffRouteDetector.h
+    # 第 3 次作业：导航会话封装（路线→模拟定位→状态机→快照的应用侧装配层）。
+    NavigationSession.h
+    NavigationSession.cpp)
 # 子目录中相对路径 src 会解析为 src/navigation/src，故使用绝对路径。
 target_include_directories(p1_navigation PUBLIC
     "${CMAKE_SOURCE_DIR}/src"
@@ -88,6 +91,16 @@ if(BUILD_TESTING)
         "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
     add_test(NAME navigation-state COMMAND p1-navigation-state-tests)
     set_tests_properties(navigation-state PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # 导航会话封装测试：全链路（路线→回放→状态机→快照经会话转发）、暂停/恢复
+    # 两层语义、倍速/跳转/单步、stop 后零回调、定位来源切换（Mock↔External）。
+    qt_add_executable(p1-navigation-session-tests tests/NavigationSessionTests.cpp)
+    target_link_libraries(p1-navigation-session-tests PRIVATE p1_navigation Qt6::Test)
+    target_compile_options(p1-navigation-session-tests PRIVATE
+        "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
+        "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+    add_test(NAME navigation-session COMMAND p1-navigation-session-tests)
+    set_tests_properties(navigation-session PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
 # ── 4 号：3 号真实 A* 规划器对接（P1_NAVIGATION_REAL_PLANNER=ON 时参与构建）──
