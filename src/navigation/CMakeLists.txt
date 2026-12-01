@@ -19,9 +19,12 @@ add_library(p1_navigation STATIC
     # 第 3 次作业：正式状态机与偏航去抖器（均含 Q_OBJECT）。
     NavigationStateMachine.h
     OffRouteDetector.h
-    # 第 3 次作业：导航会话封装（路线→模拟定位→状态机→快照的应用侧装配层）。
+    # 第 3 次作业：导航会话封装（路线→模拟定位→状态机→快照的应用侧装配层）
+    # 与路线折线→回放轨迹构造器（对接 5 号界面/真实 A* 路线）。
     NavigationSession.h
-    NavigationSession.cpp)
+    NavigationSession.cpp
+    RouteTrackBuilder.h
+    RouteTrackBuilder.cpp)
 # 子目录中相对路径 src 会解析为 src/navigation/src，故使用绝对路径。
 target_include_directories(p1_navigation PUBLIC
     "${CMAKE_SOURCE_DIR}/src"
@@ -101,6 +104,16 @@ if(BUILD_TESTING)
         "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
     add_test(NAME navigation-session COMMAND p1-navigation-session-tests)
     set_tests_properties(navigation-session PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # 路线折线→回放轨迹构造器测试：等距采样/跨段插值/末点守卫/非法输入拒绝/
+    # 与会话联通（路线轨迹驱动模拟导航）。
+    qt_add_executable(p1-route-track-tests tests/RouteTrackBuilderTests.cpp)
+    target_link_libraries(p1-route-track-tests PRIVATE p1_navigation Qt6::Test)
+    target_compile_options(p1-route-track-tests PRIVATE
+        "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
+        "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+    add_test(NAME navigation-route-track COMMAND p1-route-track-tests)
+    set_tests_properties(navigation-route-track PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
 # ── 4 号：3 号真实 A* 规划器对接（P1_NAVIGATION_REAL_PLANNER=ON 时参与构建）──
