@@ -540,5 +540,17 @@ Navit 对标报告 ID、双方基线、主要差异、限制/未测或不适用�
 - 负责人：4。状态：**已完成**（复验与评审两项，代码零改动——即评审通过本身）。
 - 复验：分支 `codex/member-4/assignment3-state-machine` 由 `d5bbe91`（基于 3091c8b）rebase 到 `3d2b513`（新提交 `528dee3`，含 1 号 roadmodel 开源化、轨迹点两项增量；rebase 时 ai_log 冲突按"保留 main 对话 27/28、4 号改编号对话 29"解决，并修正 4 号工具表行错编号 16→29）。统一虚拟机全新构建：configure 0 / build 212 目标 0 错误，警告仅 3 条且均为既有（2 号 MapAreas ×2、5 号 MapScene ×1），4 号代码零警告；全量 CTest 26 项首跑 25/26，唯一超时为 1 号 voice-adapter（冷启动抖动，复跑 56.17 s Passed，非回归），导航相关 14 项全过。证据：VM `/tmp/rb-cfg.log`、`/tmp/rb-bld.log`、`/tmp/rb-ctest.log`。
 - roadmodel 评审（4 号，对接层/状态机作者视角）：**通过，无阻塞问题**。要点：①契约兼容——不改 `contracts::RoutePlanner`/`NavigationController`，4 号的 AsyncPlannerBridge/NavigationStateMachine/OffRouteDetector/GeoClue2LocationSource 零改动兼容（已由复验证实）；②线程安全——构建后全部查询 const，搜索中间状态（distance/rank/color/incoming）均为栈上局部，任意 worker 并发安全；③ID 兼容——NodeId=index+1、EdgeId 沿用调用方，FMM shapefile 与旧 findRoute(GraphData) 不受影响；④取消语义——构建期每 4096 项、搜索期每 256 顶点检查，`RouteStatus::Cancelled` 与桥"取消零回调"衔接正确；⑤失败结果全清空不残留部分几何，与状态机"失败不得污染当前路线"契合。两条非阻塞观察：模型强制 cost=length、行车模式仅子图过滤无限速惩罚（若未来引入惩罚，直线下界启发仍正确但变弱）；snap 返回 0 基索引与 graph() 导出 NodeId=index+1 两套编号并存（头文件已注明，建议保持）。
-- 下一步：4 号分支待合入 main（PR 待开）；G6 预联调/真实定位属第 4 次；1 号语音桥接接入实测待集成。
+- 下一步：~~4 号分支待合入 main（PR 待开）~~ → **已于 2026-12-01 经 PR #18 合入 main**（合并节点 `87ad7c5`，保留 `528dee3` 交付与 `8953a63` 复验记录）；G6 预联调/真实定位属第 4 次；1 号语音桥接接入实测待集成。
 - 记录：ai_log 对话 29（验证补充节）；决策无新增（评审非决策）。
+
+### 2026-12-01：GeoClue2 三处解析缺陷修复（第三方分析核实项）
+
+- 负责人：4。状态：**已完成（分支待推送）**。来源：用户提供第三方分析长文（8 条），逐条源码核对全部属实后，按其建议的补做顺序先修 4 号可独立完成的三处。
+- 修复内容（提交 `47e5956`，分支 `codex/member-4/fix-geoclue2-parsing`，基于 main@84beb02，`GeoClue2LocationSource.{h,cpp}` 与 `tests/GeoClue2Tests.cpp`）：
+  - **Timestamp**：GetAll 对 D-Bus 结构体 (tt) 返回 `QDBusArgument`，原 `.toList()` 恒为空表 → 真实路径时间戳永远退化为墙钟（影响偏航计时与到达判定的样本时刻口径）。新增纯函数 `parseGeoClue2Timestamp()`：`QDBusArgument` 手工拆包与 `QVariantList` 兼容形态都支持；缺失/形态不符仍退化墙钟。
+  - **Altitude**：GeoClue2 约定未知时为 `-DBL_MAX`，原 `altitude != 0.0` 判断会把"海拔恰 0 m"与"未知"都当有效，且结果误写进 `verticalAccuracyM`（GeoClue2 无垂直精度字段）。改为命中时写 `coordinate.altitudeM`，`verticalAccuracyM` 保持空（契约允许缺省）。
+  - **DesktopId**：默认值经 `defaultGeoClue2DesktopId()` 按环境解析——存在 `/.flatpak-info`（Flatpak 沙箱）为 `cn.p1.Navigation`（与 1 号 flatpak 清单 app-id 一致），原生安装仍为 `p1-navigation`（与已装 `p1-navigation.desktop` / geoclue 授权一致）。
+- 测试：`GeoClue2Tests` 新增 `timestampParsing`（list/缺失/形态不符/空指针 6 组断言）；QDBusArgument 分支为反序列化只读，无法单测凭空构造，由真机联调覆盖（试错记录见 ai_log 对话 30）。
+- 验证：虚拟机全新克隆 main@84beb02 + 修复提交，构建 0 错误 0 警告，全量 CTest **26/26**（含 navigation-geoclue2）。证据：VM `/tmp/m4fix-bld4.log`、`/tmp/m4fix-ct2.log`。
+- 未修复（如实，需协作/排期）：状态机接 `NavigationWorkflow` + UI 导航控制（需 1/5 号）；偏航判定接 3 号 FMM；转向引导生成；DEC 确认原文补录与 ai_log"我的理解"待填。
+- 记录：ai_log 对话 30（含 8 条分析核对结论、PR #18 合入、VM 黑屏修复）；决策无新增。

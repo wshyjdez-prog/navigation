@@ -8,6 +8,7 @@
 #include "pal/linux/location/GeoClue2LocationSource.h"
 
 #include <QDBusConnection>
+#include <QDBusArgument>
 #include <QDBusError>
 #include <QDBusInterface>
 #include <QDBusMessage>
@@ -15,6 +16,8 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDateTime>
+#include <QFileInfo>
+#include <limits>
 
 namespace p1::pal {
 
@@ -31,6 +34,41 @@ constexpr const char* kManagerInterface = "org.freedesktop.GeoClue2.Manager";
 constexpr const char* kClientInterface = "org.freedesktop.GeoClue2.Client";
 constexpr const char* kLocationInterface = "org.freedesktop.GeoClue2.Location";
 } // namespace
+
+bool parseGeoClue2Timestamp(const QVariant& value, std::int64_t* outMs) {
+    if (outMs == nullptr) return false;
+    // quint64 与 QDBusArgument::operator>> 的 (unsigned long long) 重载精确匹配。
+    quint64 sec = 0;
+    quint64 usec = 0;
+    if (value.canConvert<QDBusArgument>()) {
+        // GetAll 对结构体 (tt) 返回 QDBusArgument，需手工拆包（.toList() 恒为空表）。
+        QDBusArgument arg = value.value<QDBusArgument>();
+        arg.beginStructure();
+        arg >> sec >> usec;
+        arg.endStructure();
+        if (!arg.atEnd()) return false; // 形态不符：不是二元 (tt)
+    } else {
+        // 兼容个别绑定直接给 QVariantList 的形态。
+        const QList<QVariant> list = value.toList();
+        if (list.size() != 2) return false;
+        bool okSec = false;
+        bool okUsec = false;
+        sec = list[0].toULongLong(&okSec);
+        usec = list[1].toULongLong(&okUsec);
+        if (!okSec || !okUsec) return false;
+    }
+    *outMs = static_cast<std::int64_t>(sec) * 1000 +
+             static_cast<std::int64_t>(usec / 1000);
+    return true;
+}
+
+QString defaultGeoClue2DesktopId() {
+    // Flatpak 沙箱内 .desktop 文件被重命名为 app-id（cn.p1.Navigation.desktop），
+    // GeoClue2 按该 desktop id 授权；原生安装则为 p1-navigation.desktop。
+    if (QFileInfo::exists(QStringLiteral("/.flatpak-info")))
+        return QStringLiteral("cn.p1.Navigation");
+    return QStringLiteral("p1-navigation");
+}
 
 GeoClue2LocationSource::GeoClue2LocationSource(QObject* parent) : LocationSource(parent) {
     // 启动超时：Starting 超过 10 秒未收敛 → 服务不可用（实测无 agent 的虚拟机
@@ -201,18 +239,19 @@ void GeoClue2LocationSource::onLocationPropsDone(QDBusPendingCallWatcher* watche
     sample.coordinate.latitudeDeg = lat;
     sample.coordinate.longitudeDeg = lon;
     sample.coordinate.crs = p1::contracts::CoordinateSystem::WGS84;
-    // Timestamp 属性为 (tt)：秒 + 微秒；缺失时退化为墙钟。
-    const QList<QVariant> ts = props.value(QStringLiteral("Timestamp")).toList();
-    if (ts.size() == 2) {
-        sample.timestampMs = static_cast<qint64>(ts[0].toULongLong()) * 1000 +
-                             static_cast<qint64>(ts[1].toULongLong() / 1000);
-    } else {
-        sample.timestampMs = QDateTime::currentMSecsSinceEpoch();
-    }
+    // Timestamp 属性为 (tt)：秒 + 微秒（GetAll 返回 QDBusArgument，parseGeoClue2Timestamp
+    // 同时兼容 list 形态）；缺失/形态不符时退化为墙钟。
+    std::int64_t tsMs = 0;
+    if (!parseGeoClue2Timestamp(props.value(QStringLiteral("Timestamp")), &tsMs))
+        tsMs = QDateTime::currentMSecsSinceEpoch();
+    sample.timestampMs = tsMs;
     const double accuracy = props.value(QStringLiteral("Accuracy")).toDouble();
     if (accuracy > 0.0) sample.horizontalAccuracyM = accuracy;
+    // GeoClue2 约定：Altitude 未知时为 -DBL_MAX（不是 0）；Speed/Heading 未知时为 -1。
+    // GeoClue2 不提供独立的垂直精度字段，verticalAccuracyM 保持空（契约允许缺省）。
     const double altitude = props.value(QStringLiteral("Altitude")).toDouble();
-    if (altitude != 0.0) sample.verticalAccuracyM = accuracy > 0.0 ? accuracy : 0.0;
+    if (altitude > -std::numeric_limits<double>::max())
+        sample.coordinate.altitudeM = altitude;
     const double speed = props.value(QStringLiteral("Speed")).toDouble();
     if (speed >= 0.0) sample.speedMps = speed;
     const double heading = props.value(QStringLiteral("Heading")).toDouble();
