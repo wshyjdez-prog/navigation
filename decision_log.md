@@ -21,6 +21,7 @@
 | `DEC-20261028-4-offroute-reroute-01` | 偏航判定与重算去重 / 4 | 已确认（单方案，未按 7.1 做 2–3 种试验对比，见该记录第 2 节） | 候选 2（偏离 > 15 m 持续 ≥ 3 s；重算最小间隔 10 s；在途不重复请求） | 候选 2，已写入 `NavigationController.h` 第 ⑥ 节与样例 | project.md 2026-10-28 记录；ai_log 对话 8 |
 | `DEC-20261101-4-planner-bridge-interface-01` | 规划计算对接接口 / 4（AGENTS 第 3 节跨组接口选择） | 已确认（方案 B） | 不适用（接口选择，非算法试验） | 方案 B：沿用 `include/contracts/NavigationController.h` 既有 `RoutePlanner`/`MapMatcher` 抽象接口为对接缝，4 号交付 `AsyncPlannerBridge` + `StubRoutePlanner`；3 号真实 A*/HMM 实现该接口即插即换 | project.md 第二次作业 4 号行；ai_log 对话 13 |
 | `DEC-20261101-4-async-model-01` | 规划对接异步执行模型 / 4 | 本次忽略（单方案，未做 2–3 种试验对比） | QThread+Worker / QtConcurrent / 忽略 三选项展示 | QThread+Worker（`AsyncPlannerBridge` 内部 QThread，functor 队列投递 + QueuedConnection 回流）；契约注释 ① 预设该模式 | project.md 第二次作业 4 号行；ai_log 对话 13；Navit：NAVIT-20261101-4-planner-bridge-01 |
+| `DEC-20261126-4-state-machine-01` | 导航状态机与第 3 次补定阈值 / 4 | 已确认（转换表照编码；阈值三选一） | 到达 10/25/50 m、丢失 10/30/60 s、回归：仅重算 vs 对称判定 | 五态状态机照契约第⑤节实现；补定到达 25 m、定位丢失 30 s 中止、精度 >50 m 不参与判定、回归对称判定（≤15 m 持续 ≥3 s）；偏航/重算沿用候选 2 | project.md 第 3 次作业 4 号行；ai_log 对话 29 |
 | `DEC-20261101-5-renderer-01` | LinuxRenderer 渲染路径 / 5 | 本次取消界面比较 | 已撤回 A+B 试验入口 | 正式页面固定使用 A 缓存底图；B 仅保留为开发期正确性对照 | project.md 2026-11-01 记录；ai_log 对话 13；NAVIT-20261101-5-renderer-01 |
 | 暂无（其他） | — | 尚未开展 | — | — | — |
 | `DEC-20261111-1-area-labels-01` | 地图面名称标注（分级瓦片）/ 1 | 已完成（Navit 渲染对标受阻待补） | A 瓦片内烘焙（严格避让）、B 帧级屏幕叠加（贪心避让） | A 瓦片内烘焙；B 已清理 | project.md 2026-11-11 面名称记录；ai_log 对话 19；NAVIT-20261111-1-area-labels-01 |
@@ -696,3 +697,18 @@ Windows Qt 6.12 Release 预检中 A 相对 B 的中位耗时低约 3.0%，P95 �
 - 验证：根 CTest 19/19。湖北 8 个终点（53–406 km）× 两种模式 16/16 成功，0.33–0.74 s，峰值 RSS 280.7 MiB；质量对照见 `NAVIT-20261111-1-long-route-01`（与全量相比，长度比中位 1.0004，最大 2.33）。
 - 状态：本次忽略，单方案已实现；Navit 同起终点对比受阻；需 2、3、4 号评审。
 
+
+### DEC-20261126-4-state-machine-01：导航状态机实现与第 3 次补定阈值
+
+- 负责人/日期：4 / 2026-11-26，第 3 次作业。
+- 背景：`NavigationController.h` 第 ⑤ 节转换表与第 ⑥ 节偏航/重算策略（`DEC-20261028-4-offroute-reroute-01` 候选 2）已在第 1 次作业定案，第 3 次按表编码；契约同时标注三项"尚未确定"参数由第 3 次确定，本记录即其决策。
+- 实现边界（project.md 交接边界）：3 号 MapMatcher 给出偏离量/沿路线距离（米，契约第 ⑦ 节），4 号状态机只做阈值判定、去重与状态推进，不自行计算偏离量。
+- 新增/修改：`src/navigation/NavigationStateMachine.{h,cpp}`（五态转换、requestId 单调生成、陈旧结果丢弃、stop 静默、重算去重 10s/在途单请求、引导推进、到达/回归）、`src/navigation/OffRouteDetector.h`（偏航去抖状态机）、`src/pal/linux/location/GeoClue2LocationSource.{h,cpp}`（GeoClue2 真实定位源，Qt6::DBus 不可用自动跳过）、测试 `NavigationStateMachineTests`（30 例逐条覆盖转换表）、演示 `NavigationStateDemo`（后台规划→引导推进→偏航重算→回归→到达→stop 零回调）。
+- 补定阈值（均为可注入 setter 的默认值，测试可覆盖）：
+  1. 到达半径 **25 米**：沿路线剩余距离 ≤ 25 m 判到达。候选 10 m（过于苛刻，GNSS 噪声下难以触发）/25 m（入选）/50 m（过早判达）。依据：样本水平精度典型 5–10 m，25 m ≈ 2–3 倍噪声，与偏航阈值 15 m 同量级。
+  2. 定位丢失阈值 **30 秒**：Planning/Navigating/OffRoute 下连续 30 s 无有效 fix → AbortedByLocationLost 中止。候选 10 s（隧道场景误杀）/30 s（入选）/60 s（丢失感太迟）。短时 NoFix 保持导航等待恢复（契约原文）。
+  3. 精度过低阈值 **50 米**：水平精度 > 50 m 的样本只更新位置，不参与偏航/到达判定。
+  4. 回归判定（契约 OffRoute 行"回归判定由第 3 次实现"）：**对称候选 2**——偏离 ≤ 15 m 持续 ≥ 3 s（≥3 帧）视为回归，回 Navigating 不发重算；事件无专用枚举，映射 `RouteUpdated` + reason="定位回归路线（未重算）"。候选"仅重算结果可回归"（入选备选：保守但偏航抖动时要求无谓重算）被否。
+  5. 暂停语义：paused=true 时不推进引导/偏航/回归计时（冻结），仅更新位置（契约 Navigating 行）。
+- 已知缺口（如实记录）：GeoClue2 真实取位路径（Active+位置样本）在无 GPS 的 CI/VM 不可达，仅验证 Unavailable/PermissionDenied 失败路径，真实定位属第 4 次真机联调；语音桥接（1 号 VoiceNavigationBridge）尚未接入本状态机实测，接入口径见 `docs/voice-adapter.md`。
+- 验证：虚拟机全新构建 0 错误、根 CTest 全绿（含新增 navigation-state 30 例、navigation-state-demo、navigation-geoclue2）；结果与复现命令见 ai_log 对话 29。
