@@ -4,12 +4,16 @@
 #include "algorithms/model/Types.h"
 #include "algorithms/roadmodel/RoadModel.h"
 #include "app/RoutingProfile.h"
+#include "algorithms/fmm/FmmClient.h"
+#include "contracts/NavigationTypes.h"
 #include <QObject>
 #include <QPointF>
 #include <QThreadPool>
 #include <atomic>
 #include <functional>
 #include <optional>
+
+namespace p1::contracts { class LocationSource; }
 
 namespace p1::app {
 // GUI-owned coordinator. All parsing, graph conversion and external processes
@@ -29,11 +33,43 @@ struct WorkflowResult {
     std::shared_ptr<const RoadNetwork> network;
     data::OsmxBounds loadedArea;
     QVector<QPointF> route, observations, matched;
+    std::shared_ptr<const std::vector<algorithms::model::MetricPoint>> routeGeometry;
+    std::optional<QPointF> destination;
+    RouteMode routeMode=RouteMode::General;
     QString message;
     bool ok=false;
     double elapsedMs=0, distanceM=0, algorithmMs=0;
     int count=0;
 };
+
+struct LiveNavigationOptions {
+    QString fmmExecutable, ubodtExecutable;
+    int fixGapMs = 5000;
+    int matchTimeoutMs = 10000;
+    int rerouteTimeoutMs = 30000;
+    std::size_t windowSize = 16;
+    // Optional worker instrumentation for timing-controlled integration tests.
+    std::function<void()> rerouteResultReady;
+    int resourceAuditIntervalMs = 30000;
+    int resourceAuditBudgetMs = 30000;
+    std::function<void()> resourceAuditStarted;
+};
+
+struct LiveNavigationState {
+    bool active{}, paused{}, preparing{}, locationLost{}, rerouting{};
+    std::uint64_t sessionId{}, routeRevision{};
+    QString routeId, networkVersion;
+    std::optional<algorithms::FmmStatus> matchStatus;
+    std::optional<contracts::MapMatchResult> match;
+    std::optional<algorithms::model::EdgeId> matchedEdge;
+    std::optional<double> ubodtLoadMs;
+    double exportMs{}, ubodtMs{}, matchMs{}, planMs{}, cancellationMs{};
+    std::size_t windowPoints{}, preparationCount{};
+    quint64 resourceGeneration{};
+    qint64 resourceScanMs{};
+    QString rerouteError;
+};
+
 class NavigationWorkflow final : public QObject {
     Q_OBJECT
 public:
@@ -41,9 +77,21 @@ public:
     ~NavigationWorkflow() override;
     void load(const ImportResult&, double lat, double lon, double radiusKm);
     void plan(QPointF start, QPointF end);
+    bool startNavigation(contracts::LocationSource* source = nullptr,
+                         const LiveNavigationOptions& options = {});
+    bool startNavigationReplay(const QString& trackFile);
+    void locationUpdated(const contracts::PositionSample&);
+    void pauseNavigation();
+    void resumeNavigation();
+    void stopNavigation();
+    const LiveNavigationState& liveNavigation() const;
+    int navigationTaskCount() const;
     // Applies to the next plan(); matching keeps the full network.
     void setRouteMode(RouteMode mode);
     RouteMode routeMode() const { return routeMode_; }
+    // Car-only subgraph (same node/edge ids) used for driving-mode matching.
+    static algorithms::model::GraphData drivingGraph(const RoadNetwork& network,
+        const algorithms::FmmCancellation& cancel = {});
     // Matches a WGS84 trajectory CSV ("latitude,longitude") with the real FMM.
     void match(const QString& csvPath);
     // Track points set on the map (x=longitude, y=latitude), kept in order.
@@ -82,7 +130,11 @@ signals:
     void completed(const QString& kind, bool success);
     void mapPickRequested();
     void endpointSelected(bool start, QPointF geo);
+    void navigationMatchUpdated();
+    void navigationRerouteRequested(const p1::contracts::RerouteRequest& request);
+    void navigationRerouteFinished(const p1::contracts::RoutePlanResult& result, const QString& error);
 private:
+    struct Live;
     void run(const QString& kind, std::function<WorkflowResult(std::shared_ptr<std::atomic_bool>)>);
     void runMatch(QVector<QPointF> points, QString csvPath);
     QThreadPool pool_;
@@ -98,5 +150,6 @@ private:
     QVector<QPointF> trackPoints_;
     quint64 datasetRevision_=0;
     RouteMode routeMode_=RouteMode::General;
+    std::unique_ptr<Live> live_;
 };
 }

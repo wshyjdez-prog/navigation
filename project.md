@@ -178,7 +178,7 @@ FFI 是 PDF 明确要求，不能因主体为 C++ 就静默省略；1、4 号与
 | 第二次作业应用集成 | 1 汇总，2/3/4/5 协作 | 进行中 | 五人源码已共同装配，Ubuntu CTest 17/17、Wayland UI 13/13、OSMX 页面4/4；真实 A* 桥与 FMM 调用层进入根构建。算法调用页/监控和生产数据转换未贯通；见 docs/assignment-2-team-integration.md |
 | 窗口/导航/主题/公共组件基线 | 1 | 已完成（基础子项） | 真实 Wayland 桌面启动、屏幕适配、主题/组件与文件选择回传通过；源码、双平台测试、实际桌面截图与安装入口见框架说明；不包含真实导入和完整缩放验收 |
 | 数据导入/StorageAdapter/离线包 | 2（1 号整合） | 进行中 | 标准 OSM/PBF 与 OSMX 均进入根工程，Ubuntu 导入/缓存/重开测试通过；真实 OSMX 样例本次缺失跳过，完整存储及 G7/X07 离线包仍待办。**2026-11-11**：标准 OSM 改为 libosmium 提取 POI/道路/面（schema 2，POI 不上图），云端容器根 CTest 19/19；统一虚拟机复验、真实 PBF、Navit 对标（NAVIT-20261111-1-osm-feature-import-01）未完成，旧缓存需重新导入，见 docs/osm-import.md |
-| C++ A*/HMM/性能页 | 3（1/4 号整合） | 进行中 | 算法源码已合并，真实 A* 与4号桥共建回归通过；FMM 适配层已编译/调度测试，当前 VM 真实 FMM 未复验。算法页/监控/生产转换仍待完成 |
+| C++ A*/HMM/性能页 | 3（1/4 号整合） | 进行中（第三次作业独立审核 PASS WITH NOTES） | 连续 FMM、同一触发帧的匹配起点、有向入边重算及资源恢复已验收。Ubuntu 根 CTest 23/23、独立算法 5/5、连续导航 3/3；实采定位和真实湖北连续导航待验收 |
 | LocationAdapter/导航/G6 联调 | 4 | 进行中 | 位置源契约、固定轨迹读取与 Mock 回放已完成；main（`9cc04b1`）Linux 复验通过（ctest 7/7）。**第二次作业对接层已交付（2026-11-01）**：`AsyncPlannerBridge`（QThread+Worker 线程化对接，落实契约"计算不阻塞 UI"）、`StubRoutePlanner`（确定性桩，延迟/失败/取消可注入）、`RecordingController`（验证桩）、`p1-planner-demo` 与 7 例集成测试；虚拟机实测 configure/build 零警告、全量 ctest **9/9**（新增 navigation-integration、navigation-planner-demo）。接口选择见 DEC-20261101-4-planner-bridge-interface-01（契约先行，3 号真实 A*/HMM 实现既定 `RoutePlanner` 接口即插即换）、DEC-20261101-4-async-model-01（本次忽略）。Navit 对标受阻未测（NAVIT-20261101-4-planner-bridge-01）。**第三次作业已交付（2026-11-26）**：`NavigationStateMachine` 五态状态机照契约第⑤节转换表逐条实现（requestId 单调生成、陈旧结果丢弃、stop 静默、引导推进、剩余距离/时长推算），`OffRouteDetector` 落实第⑥节策略（>15 m 且 ≥3 s ≥3 帧判偏航；重算 10 s 最小间隔、在途单请求、按样本时间戳）；补定阈值见 `DEC-20261126-4-state-machine-01`（到达 25 m、定位丢失 30 s 中止、精度 >50 m 不参与判定、回归对称判定）；`GeoClue2LocationSource`（src/pal/linux/location，权限拒绝/服务不可用可验证，Qt6::DBus 缺失自动跳过）。虚拟机全新构建 0 错误、根 CTest 全绿 25/25（新增 navigation-state 30 例 / navigation-state-demo / navigation-geoclue2）；**2026-12-01 已对齐新 main 复验**：rebase 到 3d2b513（新提交 528dee3），全新构建 212 目标 0 错误、全量 CTest 26 项（导航相关 14/14 全过；voice-adapter 冷启动超时为 1 号模块既有 flake，复跑通过）；并完成 1 号 roadmodel 开源化的评审（通过，无阻塞，见 2026-12-01 记录）。缺口：GeoClue2 真实取位需第 4 次真机联调，G6 正式联调报告属第 4 次，1 号语音桥接接入实测待集成。 |
 | LinuxRenderer/地图/仪表盘 | 5（1 号整合复验） | 进行中 | 异步 Qt 渲染与 MapPage 在统一 Ubuntu 测试和真实 Wayland 首帧/截图通过；输入仍为 Mock，真实数据、仪表盘及 OpenGL ES 未验收。**2026-11-11**：金字塔瓦片增加分级面名称（方案 A，DEC-20261111-1-area-labels-01），根 CTest 19/19；Navit 渲染对标受阻（NAVIT-20261111-1-area-labels-01）；同日修复拖动/缩放边缘空白（方案 A 外扩帧+渐进+粗底图，DEC-20261111-1-edge-loading-01）；新增地图清晰度高/中/低（NAVIT-20261111-1-map-clarity-01） |
 | LinuxVoiceAdapter/用户页面 | 1，2/4 配合 | 进行中（语音 PAL 已实现并测试） | 2026-11-23：Piper+Vosk、C ABI/FFI、生命周期、麦克风探测/同意、语音页、导航桥接，CTest voice-* 3 项通过（DEC-20261123-1-voice-backend-01）。待：真人语音/扬声器实测、接入 4 号真实状态机、Navit espeak-ng 命令行补测（NAVIT-20261123-1-voice-01）、Flatpak 构建；用户页面（收藏/历史/偏好）属第 4 次 |
@@ -542,3 +542,17 @@ Navit 对标报告 ID、双方基线、主要差异、限制/未测或不适用�
 - roadmodel 评审（4 号，对接层/状态机作者视角）：**通过，无阻塞问题**。要点：①契约兼容——不改 `contracts::RoutePlanner`/`NavigationController`，4 号的 AsyncPlannerBridge/NavigationStateMachine/OffRouteDetector/GeoClue2LocationSource 零改动兼容（已由复验证实）；②线程安全——构建后全部查询 const，搜索中间状态（distance/rank/color/incoming）均为栈上局部，任意 worker 并发安全；③ID 兼容——NodeId=index+1、EdgeId 沿用调用方，FMM shapefile 与旧 findRoute(GraphData) 不受影响；④取消语义——构建期每 4096 项、搜索期每 256 顶点检查，`RouteStatus::Cancelled` 与桥"取消零回调"衔接正确；⑤失败结果全清空不残留部分几何，与状态机"失败不得污染当前路线"契合。两条非阻塞观察：模型强制 cost=length、行车模式仅子图过滤无限速惩罚（若未来引入惩罚，直线下界启发仍正确但变弱）；snap 返回 0 基索引与 graph() 导出 NodeId=index+1 两套编号并存（头文件已注明，建议保持）。
 - 下一步：4 号分支待合入 main（PR 待开）；G6 预联调/真实定位属第 4 次；1 号语音桥接接入实测待集成。
 - 记录：ai_log 对话 29（验证补充节）；决策无新增（评审非决策）。
+
+### 2026-11-23：成员 3 连续导航算法接入
+
+- 工作流通过现有位置契约接入有限窗口 FMM，应用算法工作台支持固定轨迹回放。当前路线、FMM 与重算共用道路快照、米制投影和路线模式，机动车过滤规则及外部固定 FMM 继续沿用。
+- 已实现路线偏离及沿线距离、已确认的偏航阈值和重算去重、失败后保留原路线、暂停/断流/停止的后台取消与回流过滤。重算使用同一触发帧的有效 FMM 匹配点和原目的地。继续沿用 `DEC-20261101-3-open-source-01` 与 `DEC-20261028-4-offroute-reroute-01`。
+- Ubuntu 24.04.5 / Qt 6.4.2 / G++ 13.3.0 / CMake 3.28.3，Release。新目录根 CTest 22/22、独立算法 5/5、新增用例入口 2/2。合成 OSM/模拟 GPS 走真实后端，独立官方三条轨迹复验成功。真实湖北、实采 GPS 与完整定位服务装配待验证。
+- 代码见 `src/app/NavigationWorkflowLive.cpp`、`src/algorithms/qt/FmmMapMatcher.cpp` 和 `tests/LiveNavigationTests.cpp`。第四次作业在真实道路与轨迹上补 Navit 同类场景、持续窗口分位数、资源和取消延迟。AI 日志 30。
+
+### 2026-11-23：成员 3 第三次作业独立审核修复
+
+- 帧身份检查、同帧匹配起点和单候选机制接入现有工作流。按有界有向前缀确认并裁剪慢 A* 路线，持续 1 Hz 的首边内部与跨短边反例均能提交。
+- FMM 会话资源增加首次结构校验、独立内容核验和有限重建。6 秒健康组继续用原资源，损坏组退役后切换新目录，均由真实 FMM 动态验收。保持 3/4 号公共接口及既有核心算法。
+- 有向入边尾段纳入发布路线和里程。75 m、55 m 两组在超过冷却后均只重算一次，40 m 停车与跨短边回归通过。
+- 最终独立审核结论为 **PASS WITH NOTES**。Ubuntu 24.04 干净构建中，根 CTest 23/23、独立算法 5/5、连续导航 3/3（修复回归入口内 21 组业务用例），官方三条 FMM 轨迹均通过。真实 OSMX 可选文件未提供，真实湖北连续导航与实采 GPS 仍待验收。使用和回归入口见 [FMM 接入说明](src/algorithms/FMM_INTEGRATION.md)。AI 日志 31。
