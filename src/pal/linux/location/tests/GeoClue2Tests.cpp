@@ -1,7 +1,8 @@
 // 4 号第 3 次作业：GeoClue2 定位适配器冒烟测试。
 // 覆盖：start() 在无 GeoClue2 服务/未授权环境下产生可观测的失败
 //（Unavailable + ServiceUnavailable 或 PermissionDenied + PermissionDenied）；
-// stop() 后零回调（契约 ③）；重复 start() 会话 ID 递增（契约 ②）。
+// stop() 后零回调（契约 ③）；重复 start() 会话 ID 递增（契约 ②）；
+// Timestamp (tt) 解析与 DesktopId 默认值（纯函数，无 D-Bus 依赖）。
 // 真实定位路径（Active + 位置样本）在无 GPS 的 CI/VM 中不可达，属第 4 次真机联调范围。
 #include "pal/linux/location/GeoClue2LocationSource.h"
 
@@ -9,10 +10,13 @@
 
 #include <QEventLoop>
 #include <QTimer>
+#include <QVariant>
 
 #include <optional>
 
 using p1::pal::GeoClue2LocationSource;
+using p1::pal::defaultGeoClue2DesktopId;
+using p1::pal::parseGeoClue2Timestamp;
 
 namespace {
 template <typename Pred>
@@ -111,7 +115,34 @@ private slots:
         QVERIFY(!source.setRequestedAccuracyLevel(0));
         QVERIFY(!source.setRequestedAccuracyLevel(9));
         QCOMPARE(source.kind(), p1::contracts::SourceKind::Real);
-        QCOMPARE(source.desktopId(), QStringLiteral("p1-navigation"));
+        QCOMPARE(source.desktopId(), defaultGeoClue2DesktopId());
+        // 本测试环境（原生虚拟机，非 Flatpak 沙箱）默认 desktop id 与
+        // packaging/linux/p1-navigation.desktop 一致。
+        QCOMPARE(defaultGeoClue2DesktopId(), QStringLiteral("p1-navigation"));
+    }
+
+    // Timestamp (tt) 解析：QVariantList 兼容形态与缺失/形态不符退化。
+    // 注：GetAll 真实返回的 QDBusArgument（结构体形态）只在反序列化时只读，
+    // 无法在单测中凭空构造可读对象（手工 beginStructure 造出的是 write-only，
+    // 读取会告警且恒返回 0），该分支由真机联调 / 运行时日志覆盖；两分支共用
+    // 同一换算公式（秒*1000 + 微秒/1000）。
+    // 回归背景：此前实现直接 .toList()，对 QDBusArgument 恒返回空表，
+    // 导致真实路径时间戳永远退化为墙钟。
+    void timestampParsing() {
+        // ① QVariantList 兼容形态：1700000001s + 0us → 1700000001000ms。
+        QVariantList list{static_cast<qulonglong>(1700000001), static_cast<qulonglong>(0)};
+        std::int64_t ms = -1;
+        QVERIFY(parseGeoClue2Timestamp(list, &ms));
+        QCOMPARE(ms, static_cast<std::int64_t>(1700000001000LL));
+
+        // ② 缺失 / 形态不符：返回 false，调用方退化为墙钟。
+        QVERIFY(!parseGeoClue2Timestamp(QVariant(), &ms));
+        QVERIFY(!parseGeoClue2Timestamp(QVariantList{static_cast<qulonglong>(1)}, &ms));
+        QVERIFY(!parseGeoClue2Timestamp(QVariantList{static_cast<qulonglong>(1),
+                                                     static_cast<qulonglong>(2),
+                                                     static_cast<qulonglong>(3)}, &ms));
+        QVERIFY(!parseGeoClue2Timestamp(QStringLiteral("not-a-timestamp"), &ms));
+        QVERIFY(!parseGeoClue2Timestamp(list, nullptr)); // 空指针防御
     }
 };
 

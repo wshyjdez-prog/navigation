@@ -23,8 +23,19 @@
 #include <QDBusPendingCallWatcher>
 #include <QString>
 #include <QTimer>
+#include <QVariant>
 
 namespace p1::pal {
+
+// GeoClue2 Location.Timestamp 属性为 D-Bus 结构体 (tt)：秒 + 微秒。经 GetAll 取回的
+// 复合类型在 QVariant 中是 QDBusArgument，直接 .toList() 会得到空表；本函数两种形态
+// 都能解析。返回 false 表示缺失/形态不符（调用方退化为墙钟，契约仍满足）。
+bool parseGeoClue2Timestamp(const QVariant& value, std::int64_t* outMs);
+
+// 默认 DesktopId：Flatpak 沙箱（存在 /.flatpak-info）内为应用 id cn.p1.Navigation
+// （与 packaging/flatpak/cn.p1.Navigation.yml 的 app-id 一致）；原生安装为
+// p1-navigation（与 packaging/linux/p1-navigation.desktop 及 geoclue 授权配置一致）。
+QString defaultGeoClue2DesktopId();
 
 class GeoClue2LocationSource final : public p1::contracts::LocationSource {
     Q_OBJECT
@@ -35,6 +46,7 @@ public:
     ~GeoClue2LocationSource() override;
 
     // GeoClue2 客户端标识（须在系统 /usr/share/geoclue2/ 中有对应 .desktop 授权才能取到位置）。
+    // 默认值经 defaultGeoClue2DesktopId() 按运行环境（原生/Flatpak）解析。
     void setDesktopId(const QString& desktopId) { desktopId_ = desktopId; }
     QString desktopId() const { return desktopId_; }
     // 请求的精度等级（GeoClue2 枚举：1=国家 2=城市 3=街区 4=街道 6=精确）。1..8。
@@ -62,7 +74,7 @@ private:
 
     QTimer startTimer_; // start() 超时保护（Starting 状态最长 10 秒）
 
-    QString desktopId_ = QStringLiteral("p1-navigation");
+    QString desktopId_ = defaultGeoClue2DesktopId();
     std::uint32_t accuracyLevel_ = kDefaultAccuracyLevel;
     p1::contracts::LocationStatus status_ = p1::contracts::LocationStatus::Idle;
     std::uint64_t sessionId_ = 0;
