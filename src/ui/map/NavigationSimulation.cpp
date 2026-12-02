@@ -1,10 +1,14 @@
 #include "ui/map/NavigationSimulation.h"
 
+#include "navigation/GeoProjector.h"
+#include "progress/RouteProgress.h"
+
 #include <QDateTime>
 #include <QtGlobal>
 #include <QtMath>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <utility>
 
@@ -89,6 +93,38 @@ bool NavigationSimulation::setRoute(const QVector<QPointF>& geoRoute,
             bg::distance(geoRoute_[index - 1], geoRoute_[index], distance);
     }
     totalM_ = cumulativeM_.back();
+
+    // Planar copy of the route for nearest-point queries (marker dragging).
+    projector_.reset();
+    progress_.reset();
+    planarCumulativeM_.clear();
+    auto projector = std::make_shared<const navigation::GeoProjector>(
+        geoRoute.front().y(), geoRoute.front().x());
+    std::vector<algorithms::model::MetricPoint> planar;
+    planar.reserve(std::size_t(geoRoute.size()));
+    for (const auto& point : geoRoute) {
+        const auto metric = (*projector)(contracts::GeoCoordinate{
+            contracts::CoordinateSystem::WGS84, point.y(), point.x(), std::nullopt});
+        if (!metric) {
+            planar.clear();
+            break;
+        }
+        if (planar.empty()) {
+            planarCumulativeM_.push_back(0.0);
+        } else {
+            planarCumulativeM_.push_back(
+                planarCumulativeM_.back() +
+                std::hypot(metric->x_m - planar.back().x_m, metric->y_m - planar.back().y_m));
+        }
+        planar.push_back(*metric);
+    }
+    if (planar.size() == std::size_t(geoRoute.size())) {
+        projector_ = std::move(projector);
+        progress_ = algorithms::buildRouteProgressIndex(planar);
+    } else {
+        planarCumulativeM_.clear();
+    }
+
     travelledM_ = 0.0;
     running_ = false;
     paused_ = false;
@@ -147,6 +183,45 @@ void NavigationSimulation::advance(int elapsedMs) {
         arrived_ = true;
     }
     updateSnapshot();
+}
+
+std::optional<double> NavigationSimulation::nearestTravelledM(QPointF geo) const {
+    if (!hasRoute() || !projector_ || !progress_ || planarCumulativeM_.size() < 2) {
+        return std::nullopt;
+    }
+    const auto metric = (*projector_)(contracts::GeoCoordinate{
+        contracts::CoordinateSystem::WGS84, geo.y(), geo.x(), std::nullopt});
+    if (!metric) return std::nullopt;
+    const auto progress = algorithms::measureRouteProgress(*progress_, metric->x_m, metric->y_m);
+    if (!progress) return std::nullopt;
+    // Same segment and fraction on the geodesic route length.
+    const double along = std::clamp(progress->alongM, 0.0, planarCumulativeM_.back());
+    auto upper = std::upper_bound(planarCumulativeM_.cbegin(), planarCumulativeM_.cend(), along);
+    const int last = int(planarCumulativeM_.size()) - 1;
+    const int segment = qBound(0, int(upper - planarCumulativeM_.cbegin()) - 1, last - 1);
+    const double planarLength = planarCumulativeM_[std::size_t(segment) + 1] -
+                                planarCumulativeM_[std::size_t(segment)];
+    const double fraction = planarLength > 0.0
+        ? qBound(0.0, (along - planarCumulativeM_[std::size_t(segment)]) / planarLength, 1.0)
+        : 0.0;
+    return cumulativeM_[segment] + fraction * (cumulativeM_[segment + 1] - cumulativeM_[segment]);
+}
+
+bool NavigationSimulation::seekTo(double travelledM) {
+    if (!snapshot_ || !hasRoute() || !qIsFinite(travelledM)) return false;
+    travelledM_ = qBound(0.0, travelledM, totalM_);
+    if (travelledM_ >= totalM_ - 0.01) {
+        travelledM_ = totalM_;
+        running_ = false;
+        paused_ = false;
+        arrived_ = true;
+    } else if (arrived_) {
+        arrived_ = false;
+        running_ = true;
+        paused_ = true;
+    }
+    updateSnapshot();
+    return true;
 }
 
 void NavigationSimulation::updateSnapshot() {

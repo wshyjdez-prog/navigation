@@ -2,6 +2,7 @@
 #include "TilePyramid.h"
 #include "NavigationSimulation.h"
 #include "app/NavigationWorkflow.h"
+#include "navigation/GpsDriftModel.h"
 #include "contracts/ImportedDataset.h"
 #include "data/import/PoiSearch.h"
 #include <QLabel>
@@ -24,9 +25,11 @@
 #include <QActionGroup>
 #include <QComboBox>
 #include <tuple>
+#include <functional>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QRadialGradient>
 #include <QShortcut>
 #include <QTimer>
 #include <QWheelEvent>
@@ -50,9 +53,20 @@ public:
         setObjectName("mapRenderCanvas");setMinimumSize(300,260);
         setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
         setFocusPolicy(Qt::StrongFocus);setCursor(Qt::OpenHandCursor);
-        setAttribute(Qt::WA_OpaquePaintEvent);
-        setAccessibleName("地图：拖动浏览，滚轮缩放，右键或菜单键设置起终点");
+        setAttribute(Qt::WA_OpaquePaintEvent);setMouseTracking(true);
+        setAccessibleName("地图：拖动浏览，滚轮缩放，右键或菜单键设置起终点；导航时可拖动当前位置图标");
     }
+    // Screen position of the draggable current-position marker; empty when
+    // no navigation is shown. Pressing within kHandleRadius drags the marker
+    // instead of panning the map.
+    static constexpr double kHandleRadius=20;
+    void setDragHandle(std::optional<QPointF> position) {
+        handle_=position;setProperty("dragHandleVisible",bool(position));
+        if(position){setProperty("dragHandleX",position->x());setProperty("dragHandleY",position->y());}
+        if(!position&&markerDrag_){markerDrag_=false;emit markerDragFinished();}
+        if(!drag_&&!markerDrag_) setCursor(Qt::OpenHandCursor);
+    }
+    bool draggingMarker() const {return markerDrag_;}
     void setFrame(const QImage& frame,QRectF view) {frame_=frame;frameView_=view;setProperty("hasFrame",true);update();}
     void setViewport(QRectF view,QColor background) {view_=view;background_=background;update();}
     void setNotice(const QString& text) {notice_=text;setProperty("mapNotice",text);update();}
@@ -62,6 +76,9 @@ signals:
     void panned(QPointF fraction);
     void clicked(QPointF fraction);
     void menuRequested(QPoint position);
+    void markerDragStarted();
+    void markerDragged(QPointF fraction);
+    void markerDragFinished();
 protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);p.fillRect(rect(),background_);
@@ -81,16 +98,22 @@ protected:
         e->accept();
     }
     void mousePressEvent(QMouseEvent* e) override {
-        if(e->button()==Qt::LeftButton) {pressed_=last_=e->position();drag_=true;moved_=false;setCursor(Qt::ClosedHandCursor);}
+        if(e->button()!=Qt::LeftButton) return;
+        if(overHandle(e->position())) {
+            markerDrag_=true;setCursor(Qt::ClosedHandCursor);emit markerDragStarted();return;
+        }
+        pressed_=last_=e->position();drag_=true;moved_=false;setCursor(Qt::ClosedHandCursor);
     }
     void mouseMoveEvent(QMouseEvent* e) override {
-        if(!drag_) return;
+        if(markerDrag_) {emit markerDragged({e->position().x()/width(),e->position().y()/height()});return;}
+        if(!drag_) {setCursor(overHandle(e->position())?Qt::SizeAllCursor:Qt::OpenHandCursor);return;}
         if(!moved_&&(e->position()-pressed_).manhattanLength()<=4) return;
         const auto delta=e->position()-last_;last_=e->position();moved_=true;
         emit panned({-delta.x()/width(),delta.y()/height()});
     }
     void mouseReleaseEvent(QMouseEvent* e) override {
         if(e->button()!=Qt::LeftButton) return;
+        if(markerDrag_) {markerDrag_=false;setCursor(overHandle(e->position())?Qt::SizeAllCursor:Qt::OpenHandCursor);emit markerDragFinished();return;}
         if(drag_&&!moved_) emit clicked({e->position().x()/width(),e->position().y()/height()});
         drag_=false;setCursor(Qt::OpenHandCursor);
     }
@@ -110,10 +133,40 @@ protected:
         e->accept();
     }
 private:
+    bool overHandle(QPointF position) const {return handle_&&QLineF(*handle_,position).length()<=kHandleRadius;}
     QImage frame_;QRectF frameView_,view_;QColor background_{"#F2F3F4"};
-    QString notice_;QPointF pressed_,last_;bool drag_=false,moved_=false;
+    QString notice_;QPointF pressed_,last_;bool drag_=false,moved_=false,markerDrag_=false;
+    std::optional<QPointF> handle_;
 };
 struct Prepared {renderer::RenderResult render;double totalMs=0;QImage tile;QString tileKey;};
+// One simulated GPS fix for drawing; age 0 = newest, 1 = oldest kept.
+struct GpsDot {QPointF geo;double accuracyM=0;double age=0;bool latest=false;};
+// Simulated GPS fixes: soft, semi-transparent blobs that fade with age, plus
+// the reported-accuracy circle of the newest fix. They are drawn after the
+// renderer frame, so the current-position marker and the guidance card are
+// clipped out to keep both readable.
+void drawGpsCloud(QPainter& p,const QVector<GpsDot>& dots,const std::function<QPointF(QPointF)>& screen,
+    double metresPerPixel,QColor color,std::optional<QPointF> marker,std::optional<QRectF> card,QSize size) {
+    if(dots.isEmpty()) return;
+    QPainterPath visible;visible.addRect(QRectF(QPointF(),size));
+    if(marker){QPainterPath hole;hole.addEllipse(*marker,18,18);visible=visible.subtracted(hole);}
+    if(card){QPainterPath hole;hole.addRoundedRect(*card,14,14);visible=visible.subtracted(hole);}
+    p.save();p.setClipPath(visible);p.setPen(Qt::NoPen);
+    for(const auto& dot:dots){
+        const auto c=screen(dot.geo);const double radius=dot.latest?13:11;
+        const int alpha=int(std::lround(185*(1-.7*std::clamp(dot.age,0.,1.))));
+        QColor core=color,mid=color,edge=color;core.setAlpha(alpha);mid.setAlpha(alpha*45/100);edge.setAlpha(0);
+        QRadialGradient blur(c,radius);blur.setColorAt(0,core);blur.setColorAt(.45,mid);blur.setColorAt(1,edge);
+        p.setBrush(blur);p.drawEllipse(c,radius,radius);
+        if(dot.latest&&metresPerPixel>0){
+            const double r=dot.accuracyM/metresPerPixel;
+            if(r>=8){QColor fill=color,ring=color;fill.setAlpha(26);ring.setAlpha(110);
+                p.setBrush(fill);p.setPen(QPen(ring,1,Qt::DashLine));p.drawEllipse(c,r,r);p.setPen(Qt::NoPen);}
+            QColor dotCore=color;dotCore.setAlpha(210);p.setBrush(dotCore);p.drawEllipse(c,2.5,2.5);
+        }
+    }
+    p.restore();
+}
 // Map pin: round head with a hole, tapering to a tip at the POI position.
 constexpr double kPoiPinHeadY=20;
 QPainterPath poiPinPath(QPointF tip,double scale) {
@@ -137,7 +190,7 @@ Prepared draw(const app::WorkflowResult& state,std::shared_ptr<const app::RoadNe
     quint64 roadsRevision,QRectF view,QSize size,MapColors colors,
     std::optional<QPointF> start,std::optional<QPointF> end,QImage cache,QString key,QImage previousTile,QString previousTileKey,QImage pyramidBase,QRectF pyramidView,
     QVector<QPair<QPointF,QString>> pois,int selectedPoi,QVector<QPointF> track,
-    std::optional<contracts::NavigationSnapshot> navigation) {
+    std::optional<contracts::NavigationSnapshot> navigation,QVector<GpsDot> gps) {
     QElapsedTimer timer;timer.start();Prepared out;renderer::MapScene scene;
     scene.logicalSize=size;scene.source=renderer::MapSource::Real;
     scene.dataVersion=projection?projection->version:"empty";
@@ -168,10 +221,12 @@ Prepared draw(const app::WorkflowResult& state,std::shared_ptr<const app::RoadNe
     line(state.matched,"fmm",QColor("#C16A1A"),5,14);
     if(projection&&start) scene.markers.append({"start",screen(*start),renderer::MarkerKind::Start,QColor("#23875B"),"A",10,20});
     if(projection&&end) scene.markers.append({"end",screen(*end),renderer::MarkerKind::End,QColor("#D64F50"),"B",10,20});
+    std::optional<QPointF> markerScreen;
     if(projection&&navigation&&navigation->currentPosition&&
        navigation->currentPosition->coordinate.crs==contracts::CoordinateSystem::WGS84) {
         const auto& position=navigation->currentPosition->coordinate;
-        scene.markers.append({"current-position",screen({position.longitudeDeg,position.latitudeDeg}),
+        markerScreen=screen({position.longitudeDeg,position.latitudeDeg});
+        scene.markers.append({"current-position",*markerScreen,
             renderer::MarkerKind::CurrentPosition,QColor("#6F42D8"),QString(),11,30,
             navigation->currentPosition->bearingDeg.value_or(0.0)});
     }
@@ -190,6 +245,10 @@ Prepared draw(const app::WorkflowResult& state,std::shared_ptr<const app::RoadNe
             };
             connector(start,state.route.front());connector(end,state.route.back());
         }
+        const auto center=mapUnproject(view.center());const double metresPerPixel=view.width()/size.width()*std::cos(center.y()*std::acos(-1.)/180.);
+        // Same card geometry as LinuxRenderer's guidance overlay.
+        std::optional<QRectF> card;if(navigation&&navigation->guidance) card=QRectF(24,84,std::min(360.,size.width()-48.),116);
+        drawGpsCloud(p,gps,screen,metresPerPixel,colors.gps,markerScreen,card,size);
         // POI search results: purple map pins (tip on the POI), then the start of
         // each name beside its pin. Names never cover another name or pin head:
         // the selected one is placed first, then nearest-first; a name tries the
@@ -229,11 +288,12 @@ Prepared draw(const app::WorkflowResult& state,std::shared_ptr<const app::RoadNe
         }
         p.setFont(QFont());
         // Legend (bottom-right) while track points or a matched path are shown.
-        if(track.size()>0||state.matched.size()>1){
+        if(track.size()>0||state.matched.size()>1||!gps.isEmpty()){
             QFont font=p.font();font.setPixelSize(12);p.setFont(font);const QFontMetricsF fm(font);
             QVector<std::tuple<QColor,QString,bool>> rows;
             if(!track.isEmpty()) rows.append({colors.track,QString("轨迹点（%1 个）").arg(track.size()),true});
             if(state.matched.size()>1) rows.append({QColor("#C16A1A"),QStringLiteral("地图匹配路径（FMM/HMM）"),false});
+            if(!gps.isEmpty()) rows.append({colors.gps,QString("GPS 模拟点（含漂移，最近 %1 个）").arg(gps.size()),true});
             double y=size.height()-16-(rows.size()-1)*20.;
             for(const auto& [color,text,dot]:rows){
                 const double x=size.width()-20-fm.horizontalAdvance(text);
@@ -246,7 +306,6 @@ Prepared draw(const app::WorkflowResult& state,std::shared_ptr<const app::RoadNe
             p.setFont(QFont());
         }
         p.setBrush(Qt::NoBrush);p.setPen(QPen(colors.label,2));
-        const auto center=mapUnproject(view.center());const double metresPerPixel=view.width()/size.width()*std::cos(center.y()*std::acos(-1.)/180.);
         const double target=metresPerPixel*100;const double unit=std::pow(10.,std::floor(std::log10(std::max(.001,target))));double distance=unit;
         for(double step:{1.,2.,5.})if(step*unit<=target)distance=step*unit;
         const double width=distance/metresPerPixel;
@@ -266,7 +325,10 @@ public:
         auto* tools=new QWidget;tools->setObjectName("mapFloatingTools");
         auto* buttons=new QHBoxLayout(tools);buttons->setContentsMargins(16,16,16,0);buttons->setSpacing(8);
         auto* menuButton=button("菜单");menuButton->setObjectName("mapMenuButton");menuButton->setAccessibleName("地图菜单");buttons->addWidget(menuButton);
-        plan_=button("计算路线",true);plan_->setObjectName("calculateRoute");buttons->addWidget(plan_);plan_->hide();
+        plan_=button("计算路线");plan_->setObjectName("calculateRoute");buttons->addWidget(plan_);plan_->hide();
+        // 导航: plans the A-B route when needed, then starts the simulated navigation.
+        navigate_=button("导航",true);navigate_->setObjectName("startMapNavigation");navigate_->setAccessibleName("规划路线并开始模拟导航");
+        navigate_->setToolTip("规划起点到终点的路线并开始模拟导航；导航中可拖动当前位置图标");buttons->addWidget(navigate_);navigate_->hide();
         layout->addWidget(tools,0,0,Qt::AlignTop|Qt::AlignLeft);
         // POI search: a small button top-right that expands into a top-centre bar.
         auto* searchArea=new QWidget;searchArea->setObjectName("poiSearchArea");auto* searchLayout=new QHBoxLayout(searchArea);searchLayout->setContentsMargins(16,16,16,0);
@@ -287,7 +349,7 @@ public:
         auto* navLayout=new QHBoxLayout(navPanel_);navLayout->setContentsMargins(14,10,14,10);navLayout->setSpacing(8);
         navSource_=new QLabel("模拟导航");navSource_->setObjectName("navigationSource");navLayout->addWidget(navSource_);
         navState_=new QLabel("路线已就绪");navState_->setObjectName("navigationState");navState_->setMinimumWidth(145);navLayout->addWidget(navState_);
-        navStart_=button("开始回放",true);navStart_->setObjectName("navigationStart");navLayout->addWidget(navStart_);
+        navStart_=button("开始导航",true);navStart_->setObjectName("navigationStart");navLayout->addWidget(navStart_);
         navPause_=button("暂停");navPause_->setObjectName("navigationPause");navPause_->setEnabled(false);navLayout->addWidget(navPause_);
         navStop_=button("停止");navStop_->setObjectName("navigationStop");navStop_->setEnabled(false);navLayout->addWidget(navStop_);
         navSpeed_=new QComboBox;navSpeed_->setObjectName("navigationSpeed");navSpeed_->setAccessibleName("模拟回放速度");
@@ -322,30 +384,31 @@ public:
         connect(close,&QToolButton::clicked,this,&MapPage::closeSearch);
         connect(searchInput_,&QLineEdit::returnPressed,this,&MapPage::searchPois);
         navTimer_.setInterval(100);
+        // The timer runs while a navigation is shown (also paused/arrived): the
+        // simulated receiver keeps producing fixes, so a stopped vehicle shows
+        // the typical static drift. Dragging the marker suspends auto-advance.
         connect(&navTimer_,&QTimer::timeout,this,[this]{
-            const int elapsed=navClock_.isValid()?int(navClock_.restart()):navTimer_.interval();
-            simulation_.advance(qBound(0,elapsed,1000));
-            if(simulation_.arrived()) navTimer_.stop();
-            updateNavigationControls();schedule();
+            const int elapsed=qBound(0,navClock_.isValid()?int(navClock_.restart()):navTimer_.interval(),1000);
+            const double before=simulation_.travelledM();
+            if(!canvas_->draggingMarker()) simulation_.advance(elapsed);
+            const bool sampled=sampleGps(elapsed);
+            if(sampled||simulation_.travelledM()!=before){updateNavigationControls();schedule();}
         });
-        connect(navStart_,&QPushButton::clicked,this,[this]{
-            if(!simulation_.hasRoute()) return;
-            simulation_.start();navClock_.restart();navTimer_.start();
-            fitResults();updateNavigationControls();schedule();
-        });
+        connect(navStart_,&QPushButton::clicked,this,&MapPage::startNavigation);
         connect(navPause_,&QPushButton::clicked,this,[this]{
             if(!simulation_.hasRoute()) return;
-            if(simulation_.paused()) {
-                simulation_.resume();navClock_.restart();navTimer_.start();
-            } else {
-                simulation_.pause();navTimer_.stop();navClock_.invalidate();
-            }
+            if(simulation_.paused()) simulation_.resume(); else simulation_.pause();
             updateNavigationControls();schedule();
         });
-        connect(navStop_,&QPushButton::clicked,this,[this]{
-            simulation_.stop();navTimer_.stop();navClock_.invalidate();
-            updateNavigationControls();schedule();
+        connect(navStop_,&QPushButton::clicked,this,&MapPage::stopNavigation);
+        connect(navigate_,&QPushButton::clicked,this,&MapPage::navigate);
+        connect(canvas_,&MapCanvas::markerDragStarted,this,[this]{canvas_->setProperty("markerDragging",true);});
+        connect(canvas_,&MapCanvas::markerDragged,this,[this](QPointF fraction){
+            if(const auto along=simulation_.nearestTravelledM(geoPoint(fraction));along&&simulation_.seekTo(*along)){
+                updateNavigationControls();schedule();}
         });
+        connect(canvas_,&MapCanvas::markerDragFinished,this,[this]{
+            canvas_->setProperty("markerDragging",false);navClock_.restart();updateNavigationControls();schedule();});
         connect(navSpeed_,&QComboBox::currentIndexChanged,this,[this](int){
             simulation_.setSpeedMultiplier(navSpeed_->currentData().toDouble());
             updateNavigationControls();schedule();
@@ -445,6 +508,58 @@ private:
         return mapUnproject({actual.left()+fraction.x()*actual.width(),actual.bottom()-fraction.y()*actual.height()});
     }
     void updateNotice() {canvas_->setNotice(!regionStatus_.isEmpty()?regionStatus_:workflowStatus_);}
+    static constexpr int kGpsIntervalMs=1000;  // simulated receiver: 1 Hz on the playback clock
+    static constexpr int kGpsHistory=24;       // fixes kept on the map
+    void navigate() {
+        if(flow_->busy()||!flow_->startPoint()||!flow_->endPoint()) return;
+        if(flow_->state().route.size()>=2&&simulation_.hasRoute()) {startNavigation();return;}
+        // Stop the algorithm-page replay first: its "stopped" update would
+        // otherwise arrive (not busy) before planning starts and clear the flag.
+        flow_->stopNavigation();
+        navigateAfterPlan_=true;plan();
+        if(!flow_->busy()) navigateAfterPlan_=false;
+    }
+    void startNavigation() {
+        if(!simulation_.hasRoute()) return;
+        simulation_.start();
+        // A new deterministic seed per run of this page; same order of runs -> same fixes.
+        gps_.reset(navigation::GpsDriftModel::kDefaultSeed+(++gpsRuns_));gpsFixes_.clear();
+        gpsClockMs_=kGpsIntervalMs;sampleGps(0);
+        navClock_.restart();navTimer_.start();
+        fitResults();updateNavigationControls();schedule();
+    }
+    void stopNavigation() {
+        simulation_.stop();navTimer_.stop();navClock_.invalidate();gpsFixes_.clear();
+        updateNavigationControls();schedule();
+    }
+    // Advances the GPS clock by elapsedMs of wall time (scaled by the playback
+    // multiplier) and appends one fix per elapsed simulated second.
+    bool sampleGps(int elapsedMs) {
+        const auto& snapshot=simulation_.snapshot();
+        if(!snapshot||!snapshot->currentPosition) return false;
+        gpsClockMs_+=elapsedMs*simulation_.speedMultiplier();
+        bool added=false;
+        for(int guard=0;gpsClockMs_>=kGpsIntervalMs&&guard<32;++guard){
+            gpsClockMs_-=kGpsIntervalMs;
+            const auto& truth=snapshot->currentPosition->coordinate;navigation::GpsFix fix;
+            if(!gps_.sample(truth.latitudeDeg,truth.longitudeDeg,kGpsIntervalMs/1000.,fix)) break;
+            gpsFixes_.append(fix);if(gpsFixes_.size()>kGpsHistory) gpsFixes_.remove(0,gpsFixes_.size()-kGpsHistory);
+            added=true;
+        }
+        if(gpsClockMs_>=kGpsIntervalMs) gpsClockMs_=0;  // drop a backlog instead of a burst
+        if(added){const auto& last=gpsFixes_.back();
+            canvas_->setProperty("gpsFixCount",int(gpsFixes_.size()));
+            canvas_->setProperty("gpsLatestErrorM",std::hypot(last.errorEastM,last.errorNorthM));
+            canvas_->setProperty("gpsLatestAccuracyM",last.horizontalAccuracyM);
+            canvas_->setProperty("gpsLatestLatitude",last.latitudeDeg);canvas_->setProperty("gpsLatestLongitude",last.longitudeDeg);}
+        return added;
+    }
+    void updateDragHandle() {
+        const auto& snapshot=simulation_.snapshot();
+        if(!projection_||!snapshot||!snapshot->currentPosition||canvas_->width()<2) {canvas_->setDragHandle(std::nullopt);return;}
+        const auto& c=snapshot->currentPosition->coordinate;
+        canvas_->setDragHandle(screenPoint(mapProject({c.longitudeDeg,c.latitudeDeg}),aspectView(view_,canvas_->size()),canvas_->size()));
+    }
     void placeNavigationPanel() {
         if(!navPanel_||!navPanel_->isVisible()) return;
         navPanel_->adjustSize();
@@ -456,22 +571,24 @@ private:
         const bool ready=simulation_.hasRoute();
         navPanel_->setVisible(ready);
         if(!ready) {
-            canvas_->setProperty("navigationActive",false);
+            canvas_->setProperty("navigationActive",false);canvas_->setProperty("gpsFixCount",0);
             return;
         }
         const auto& snapshot=simulation_.snapshot();
         const bool arrived=simulation_.arrived();
-        navStart_->setText(arrived?QStringLiteral("重新回放"):QStringLiteral("开始回放"));
+        navStart_->setText(arrived?QStringLiteral("重新导航"):QStringLiteral("开始导航"));
         navStart_->setEnabled(!simulation_.running()||arrived);
         navPause_->setEnabled(simulation_.running()&&!arrived);
         navStop_->setEnabled(snapshot.has_value());
         navPause_->setText(simulation_.paused()?QStringLiteral("继续"):QStringLiteral("暂停"));
         if(arrived) navState_->setText(QStringLiteral("已到达目的地"));
-        else if(simulation_.paused()) navState_->setText(QStringLiteral("已暂停 · 可继续回放"));
-        else if(simulation_.running()) navState_->setText(QStringLiteral("导航中 · %1×回放")
+        else if(canvas_->draggingMarker()) navState_->setText(QStringLiteral("拖动模拟行进中"));
+        else if(simulation_.paused()) navState_->setText(QStringLiteral("已暂停 · 可拖动图标行进"));
+        else if(simulation_.running()) navState_->setText(QStringLiteral("导航中 · %1× · 可拖动图标")
             .arg(simulation_.speedMultiplier(),0,'g',2));
         else navState_->setText(QStringLiteral("路线已就绪 · 模拟数据"));
         canvas_->setProperty("navigationActive",snapshot.has_value());
+        if(!snapshot) canvas_->setProperty("gpsFixCount",0);
         canvas_->setProperty("navigationPaused",simulation_.paused());
         canvas_->setProperty("navigationArrived",arrived);
         canvas_->setProperty("navigationSpeedMultiplier",simulation_.speedMultiplier());
@@ -491,7 +608,7 @@ private:
         }
         const auto route=flow_->state().route;
         if(route!=simulationRoute_) {
-            navTimer_.stop();navClock_.invalidate();
+            navTimer_.stop();navClock_.invalidate();gpsFixes_.clear();
             if(route.size()>=2&&simulation_.setRoute(route)) {
                 simulationRoute_=route;
             } else {
@@ -499,8 +616,13 @@ private:
             }
             updateNavigationControls();
         }
-        plan_->setVisible(flow_->startPoint().has_value()&&flow_->endPoint().has_value());
-        plan_->setEnabled(!flow_->busy());cancel_->setEnabled(flow_->busy());updateTrackActions();
+        if(navigateAfterPlan_&&!flow_->busy()) {
+            navigateAfterPlan_=false;
+            if(flow_->lastResult().ok&&simulation_.hasRoute()&&!route.isEmpty()) startNavigation();
+        }
+        const bool endpoints=flow_->startPoint().has_value()&&flow_->endPoint().has_value();
+        plan_->setVisible(endpoints);navigate_->setVisible(endpoints&&!simulation_.snapshot());
+        plan_->setEnabled(!flow_->busy());navigate_->setEnabled(!flow_->busy());cancel_->setEnabled(flow_->busy());updateTrackActions();
         canvas_->setProperty("trackPointCount",int(flow_->trackPoints().size()));
         if(lastStatus_!=flow_->status()) {
             lastStatus_=flow_->status();workflowStatus_=lastStatus_;noticeTimer_.stop();
@@ -694,7 +816,8 @@ private:
         }));
     }
     void schedule() {
-        ++revision_;placePoiInfo();
+        ++revision_;placePoiInfo();updateDragHandle();
+        navigate_->setVisible(flow_->startPoint()&&flow_->endPoint()&&!simulation_.snapshot());
         canvas_->setViewport(aspectView(view_.isValid()?view_:QRectF(-500,-500,1000,1000),canvas_->size()),mapColors(theme_.isDark()).land);
         if(!debounce_.isActive()) debounce_.start();
     }
@@ -713,6 +836,10 @@ private:
         const auto navigation=simulation_.snapshot();
         QVector<QPair<QPointF,QString>> pois;for(const auto& hit:pois_)pois.append({QPointF(hit.poi.longitude,hit.poi.latitude),hit.poi.name});const int selectedPoi=selectedPoi_;
         const auto track=flow_->trackPoints();
+        QVector<GpsDot> gps;
+        for(int i=0;i<gpsFixes_.size();++i){const auto& fix=gpsFixes_[i];
+            gps.append({QPointF(fix.longitudeDeg,fix.latitudeDeg),fix.horizontalAccuracyM,
+                gpsFixes_.size()>1?double(gpsFixes_.size()-1-i)/(gpsFixes_.size()-1):0.,i==gpsFixes_.size()-1});}
         auto* watcher=new QFutureWatcher<Prepared>(this);watcher_=watcher;
         connect(watcher,&QFutureWatcher<Prepared>::finished,this,[this,watcher,revision,view,complete] {
             const auto result=watcher->result();watcher_=nullptr;watcher->deleteLater();
@@ -728,12 +855,12 @@ private:
             }
             if(pending_||revision!=revision_) {pending_=false;debounce_.start();}
         });
-        watcher->setFuture(QtConcurrent::run([state,projection,roadsRevision,view,size,colors,start,end,image,key,tile,tileKey,pyramidBase,pyramidView,pois,selectedPoi,track,navigation] {
-            return draw(state,projection,roadsRevision,view,size,colors,start,end,image,key,tile,tileKey,pyramidBase,pyramidView,pois,selectedPoi,track,navigation);
+        watcher->setFuture(QtConcurrent::run([state,projection,roadsRevision,view,size,colors,start,end,image,key,tile,tileKey,pyramidBase,pyramidView,pois,selectedPoi,track,navigation,gps] {
+            return draw(state,projection,roadsRevision,view,size,colors,start,end,image,key,tile,tileKey,pyramidBase,pyramidView,pois,selectedPoi,track,navigation,gps);
         }));
     }
     Theme& theme_;app::NavigationWorkflow* flow_;QString directory_;
-    MapCanvas* canvas_;QPushButton* plan_;QMenu *menu_,*datasets_;QAction *onlyMap_,*cancel_,*exportTrack_=nullptr,*matchTrack_=nullptr,*clearTrack_=nullptr;
+    MapCanvas* canvas_;QPushButton* plan_;QPushButton* navigate_=nullptr;bool navigateAfterPlan_=false;QMenu *menu_,*datasets_;QAction *onlyMap_,*cancel_,*exportTrack_=nullptr,*matchTrack_=nullptr,*clearTrack_=nullptr;
     TilePyramid pyramid_;QImage pyramidBase_;QRectF pyramidView_;quint64 pyramidRevision_=0;bool pyramidComplete_=false;
     std::shared_ptr<const app::RoadNetwork> projection_;
     QRectF view_;QTimer debounce_,regionTimer_,noticeTimer_;
@@ -747,6 +874,7 @@ private:
     QFrame* navPanel_=nullptr;QLabel* navSource_=nullptr;QLabel* navState_=nullptr;
     QPushButton* navStart_=nullptr;QPushButton* navPause_=nullptr;QPushButton* navStop_=nullptr;QComboBox* navSpeed_=nullptr;
     QTimer navTimer_;QElapsedTimer navClock_;
+    navigation::GpsDriftModel gps_;QVector<navigation::GpsFix> gpsFixes_;double gpsClockMs_=0;quint64 gpsRuns_=0;
 };
 }
 QWidget* createMapPage(Theme& theme,QWidget* parent) {

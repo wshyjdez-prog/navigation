@@ -120,7 +120,7 @@ target_link_libraries(p1_ui PUBLIC
     p1_algorithms_roadmodel
     p1_algorithms_fmm
     Boost::headers
-    PRIVATE p1_navigation)
+    PRIVATE p1_navigation p1_geo_projector)
 if(BUILD_TESTING)
     qt_add_executable(p1-pyramid-tests tests/TilePyramidTests.cpp)
     target_link_libraries(p1-pyramid-tests PRIVATE p1_ui Qt6::Test)
@@ -128,7 +128,7 @@ if(BUILD_TESTING)
     set_tests_properties(tile-pyramid PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     qt_add_executable(p1-business-tests tests/BusinessTests.cpp)
     target_link_libraries(p1-business-tests PRIVATE p1_ui Qt6::Test)
-    add_test(NAME business-workflow COMMAND p1-business-tests regionalRoads routeAndCancel uiPipeline automaticMapRegions clarityMenu drivingModeExcludesNonCarRoads routeModeMenu poiSearchGoHere planningExpandsAreaWhenRouteLeavesIt longRouteUsesTieredNetwork panZoomKeepsVisibleMapBeforeWorkerReturns newestMapRegionWins trackPointsExportAndMatch malformedTrajectory)
+    add_test(NAME business-workflow COMMAND p1-business-tests regionalRoads routeAndCancel uiPipeline automaticMapRegions clarityMenu drivingModeExcludesNonCarRoads routeModeMenu poiSearchGoHere mapNavigateGpsAndDrag planningExpandsAreaWhenRouteLeavesIt longRouteUsesTieredNetwork panZoomKeepsVisibleMapBeforeWorkerReturns newestMapRegionWins trackPointsExportAndMatch malformedTrajectory)
     set_tests_properties(business-workflow PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     qt_add_executable(p1-live-navigation-tests tests/LiveNavigationTests.cpp)
@@ -152,6 +152,6 @@ if(BUILD_TESTING)
         message(STATUS "Real live FMM tests require Linux, P1_FMM_EXECUTABLE and P1_UBODT_EXECUTABLE")
     endif()
     qt_add_executable(p1-navigation-sim-tests tests/NavigationSimulationTests.cpp)
-    target_link_libraries(p1-navigation-sim-tests PRIVATE p1_ui Qt6::Test)
+    target_link_libraries(p1-navigation-sim-tests PRIVATE p1_ui p1_navigation Qt6::Test)
     add_test(NAME navigation-simulation COMMAND p1-navigation-sim-tests)
 endif()

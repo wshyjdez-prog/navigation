@@ -38,6 +38,7 @@
 | 32 | 5 | Codex 桌面应用 | 具体模型及应用版本未记录 | 桌面对话、基于最新 main 重新适配、开源算法替换、代码审阅 | 第二次/第三次开源算法审查；模拟导航改用 Boost.Geometry Vincenty，并保留 3 号 Boost.Graph A*/FMM |
 | 33 | 2 | DeepSeek Harness（Web GUI） | deepseek-flash；应用版本未记录 | 桌面对话、本机代码编辑、Windows Qt 6.11/MinGW 预检构建与 CTest、`cmake --install` 分发验证 | 第三次作业 StorageAdapter：SQLite 用户数据、离线包格式/安装/校验/随应用分发、CLI 与 Qt Test |
 | 34 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 桌面对话、本机代码编辑、本机 Ubuntu 24.04.5 构建/CTest/基准（含真实 FMM） | 第三次作业对外接口相关手写算法开源化：偏航几何 Boost.Geometry R*-tree、导航状态机 Boost.MSM、GeoProjector Boost.Geometry srs、离线包安装 libarchive |
+| 35 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 桌面对话、本机代码编辑、本机 Ubuntu 24.04.5 构建/CTest/基准 | 地图“导航”按钮、GPS 漂移模拟点（Gauss-Markov + 多路径）与拖动当前位置图标沿路线行进 |
 
 ## 1. AI使用详情
 
@@ -1838,3 +1839,31 @@ AI回答：
 是否采用，以及原因：组员 1 选定 A2、B1、C1，并在安装 `libarchive-dev`/`libostree-dev` 后选定 D1；均已实现于本机工作区（分支 `codex/member-1/assignment3-open-source`，未提交）；采用原因待用户自己填写。
 
 对本组的实际价值：3 号偏航距离/沿线里程改由 Boost.Geometry R*-tree + `closest_points` 计算，4 号导航五态与偏航去抖改由 Boost.MSM 转换表驱动，4 号 `GeoProjector` 改由 Boost.Geometry srs 横轴墨卡托实现并与 RoadModel 统一，2 号离线包安装暂存改由 libarchive 安全写入（不替代 G7/X07，新增 `libarchive-dev`）；公共契约、阈值与事件语义不变，结果与原实现一致（偏航 0 不一致、去抖 200 万帧 0 差异、投影往返 ≤4e-9 m、存储测试 19/1 跳过，安装耗时 +1–5%）。验证：最终版本根 CTest 29/29 连续 2 次（此前一次 `voice-bridge` 超时类失败原因未确认），真实 FMM 等 23/23，Debug 导航 5/5。详见 `DEC-20261201-1-route-progress-01`、`DEC-20261201-1-nav-fsm-01`、`DEC-20261201-1-geo-projector-01`、`DEC-20261201-1-offline-package-01`、`NAVIT-20261201-1-open-source-swap-01`。需 2、3、4 号评审。
+
+### 对话 35：地图“导航”按钮、GPS 漂移模拟点与拖动行进
+
+对话编号：35（组员 1；记录 ID：20261202-member1-sim-gps-drift-01）
+
+日期：2026-12-02（Asia/Shanghai）。
+
+场景：组员 1 先询问在电脑上如何模拟导航及真实 GPS 漂移，AI 给出分层方案；随后组员 1 要求在地图界面实现“导航”按钮、导航中动态显示模糊的 GPS 模拟点，以及拖动当前位置图标模拟行进。属于跨模块修改（地图交互主责 5，模拟定位主责 4）。
+
+工具：Claude Code（Claude 桌面应用 Code 标签页）；模型 Claude Opus 5.5（claude-opus-5-5）；应用版本未记录。
+
+提示词：
+
+```text
+这样实现：在地图界面添加一个导航的按钮，确定起点和终点后点击导航，开始模拟导航，导航过程中随着位置的变化在周围动态显示出不太清晰的GPS点模拟点来表示真实的导航情况。同时增加一功能：支持在导航时通过鼠标拖动当前位置的图标来模拟行进。
+```
+
+AI回答：
+
+> 误差由三部分叠加：慢漂移（一阶 Gauss-Markov）、高频抖动、多路径跳点；报告精度与真实误差相关但不相等。米到经纬度的偏移由 Boost.Geometry 的 Vincenty 正解完成。
+
+> 按住当前位置标记拖动时不平移地图：标记吸附到路线上离鼠标最近的点，自动前进暂停，松开后恢复原播放状态；拖到终点即到达，从终点拖回则恢复为暂停中的导航。
+
+我的理解：待用户自己填写。
+
+是否采用，以及原因：已实现并提交到分支 `codex/member-1/assignment3-open-source`（未推送）；采用原因待用户自己填写。
+
+对本组的实际价值：桌面环境下可演示接近真实的定位表现（慢漂移、抖动、跳点、静止漂移），并可手动拖动车辆检查剩余距离、转向提示与到达逻辑；漂移模型 `GpsDriftModel` 放在 `src/navigation/`，4 号可复用生成带噪轨迹。验证：`navigation-simulation` 11/11、新 UI 用例 `mapNavigateGpsAndDrag` 通过、根 CTest 29/29，构建 0 警告；漂移模型单点中位 326 ns。GPS 图层绘制开销、拖动延迟和 Navit 对标未测（`NAVIT-20261202-1-sim-gps-drift-01`）。需 4、5 号评审。

@@ -8,7 +8,12 @@
 #include <QPointF>
 #include <QVector>
 
+#include <memory>
 #include <optional>
+#include <vector>
+
+namespace p1::algorithms { class RouteProgressIndex; }
+namespace p1::navigation { class GeoProjector; }
 
 namespace p1::ui {
 
@@ -34,6 +39,18 @@ public:
     void setSpeedMultiplier(double multiplier);
     void advance(int elapsedMs);
 
+    // Manual progress (dragging the current-position marker). Only while a
+    // navigation snapshot exists (after start(), before stop()).
+    // nearestTravelledM: route distance of the route point closest to geo
+    // (x=longitude, y=latitude); nullopt without a route or for invalid input.
+    // The closest point is found by the confirmed route-progress module
+    // (Boost.Geometry R*-tree + closest_points, DEC-20261201-1-route-progress-01)
+    // in the member-4 GeoProjector tmerc plane, then mapped to geodesic metres.
+    std::optional<double> nearestTravelledM(QPointF geo) const;
+    // Moves the vehicle to travelledM (clamped to the route). Reaching the end
+    // arrives; moving back from an arrival resumes navigation in the paused state.
+    bool seekTo(double travelledM);
+
     bool hasRoute() const { return cumulativeM_.size() >= 2; }
     bool running() const { return running_; }
     bool paused() const { return paused_; }
@@ -50,6 +67,9 @@ private:
 
     NavigationGeoLine geoRoute_;
     QVector<double> cumulativeM_;
+    std::vector<double> planarCumulativeM_;
+    std::shared_ptr<const navigation::GeoProjector> projector_;
+    std::shared_ptr<const algorithms::RouteProgressIndex> progress_;
     QString dataVersion_;
     std::optional<contracts::NavigationSnapshot> snapshot_;
     double baseSpeedMps_ = 8.33;

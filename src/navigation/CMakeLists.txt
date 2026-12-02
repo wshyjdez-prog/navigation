@@ -11,6 +11,9 @@ add_library(p1_navigation STATIC
     fsm/NavigationFsm.h
     MockLocationSource.cpp
     FixedTrackLoader.cpp
+    # 1 号：模拟 GPS 漂移（Gauss-Markov + 抖动 + 多路径跳点，Boost.Geometry Vincenty 偏移）。
+    GpsDriftModel.cpp
+    GpsDriftModel.h
     AsyncPlannerBridge.cpp
     StubRoutePlanner.cpp
     NavigationStateMachine.cpp
