@@ -56,10 +56,22 @@ void GuidanceRoutePlanner::onInnerRouteReady(const RoutePlanResult& result) {
         if (const auto generated = GuidanceGenerator::generate(*polyline)) {
             RoutePlanResult enriched = result;
             enriched.instructions = std::move(*generated);
+            // 一次性注入（2026-12-02 修复）：折线消费即失效。偏航重算/下一次
+            // start() 会产生新路线，继续按旧折线注入会得到与路线错配的引导
+            // 与从旧起点起算的距离；调用方（装配层）须随新路线重新 setPolyline。
+            {
+                QMutexLocker lock(&polylineMutex_);
+                polyline_.reset();
+            }
             emit routeReady(enriched);
             return;
         }
-        // 折线非法：保留内层 instructions，不静默丢结果（如实策略）。
+        // 折线非法：保留内层 instructions，不静默丢结果（如实策略）；
+        // 非法折线同样一次性失效（重试同一折线无意义）。
+        {
+            QMutexLocker lock(&polylineMutex_);
+            polyline_.reset();
+        }
     }
     emit routeReady(result);
 }

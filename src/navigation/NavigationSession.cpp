@@ -60,7 +60,10 @@ NavigationSession::~NavigationSession() = default;
 bool NavigationSession::usePlanner(p1::contracts::RoutePlanner* planner) {
     if (planner == nullptr) return false;
     if (bridge_.inFlightCount() != 0 || controller_.currentRequestId() != 0) return false;
-    bridge_.attachPlanner(planner); // 桥取得所有权；只能调用一次
+    bridge_.attachPlanner(planner); // 桥取得所有权；替换语义（旧默认规划器被回收）
+    // 默认规划器（引导注入装饰器）已随替换退役：折线重载此后不可用（返回 0），
+    // 引导注入由调用方把新规划器包进 GuidanceRoutePlanner（装饰器为公共件）。
+    defaultPlanner_ = nullptr;
     return true;
 }
 
@@ -76,6 +79,9 @@ std::uint64_t NavigationSession::startSimulated(const RoutePlanRequest& request,
         if (mockRunning(mock_)) return 0;
         if (!mock_.setTrack(std::move(track))) return 0;
     }
+    // 新开程即新路线：清除可能残留的旧折线（一次性注入的兜底——未消费的折线
+    // 不得注入到新路线，2026-12-02 修复）。折线重载路径不经此处清折线。
+    if (defaultPlanner_ != nullptr) defaultPlanner_->clearPolyline();
     const std::uint64_t requestId = controller_.start(request);
     if (requestId == 0) return 0;
     mock_.start();
@@ -91,15 +97,28 @@ std::uint64_t NavigationSession::startSimulated(
         routePolyline, RouteTrackOptions{}, QStringLiteral("route-sim"));
     if (!track.has_value()) return 0;
     // ② 折线 → 引导注入（默认规划器路径；无在途请求时才可设置，与 start 顺序
-    //    天然满足：此时回放未启动、规划未发起）。
-    if (defaultPlanner_ == nullptr) return 0;
+    //    天然满足：此时回放未启动、规划未发起）。折线为一次性注入（首次规划
+    //    回流消费后失效，见 GuidanceRoutePlanner）。
+    if (defaultPlanner_ == nullptr) return 0; // 已 usePlanner 换真实规划器
     if (bridge_.inFlightCount() != 0 || controller_.currentRequestId() != 0) return 0;
     defaultPlanner_->setPolyline(routePolyline);
-    // ③ 走既有 FixedTrack 路径开程。
-    return startSimulated(request, *track);
+    // ③ 内联开程（不走会清折线的 FixedTrack 重载）：装载轨迹 → start → 回放。
+    if (!track->frames.empty()) {
+        if (mockRunning(mock_)) return 0;
+        if (!mock_.setTrack(*track)) return 0;
+    }
+    const std::uint64_t requestId = controller_.start(request);
+    if (requestId == 0) {
+        defaultPlanner_->clearPolyline(); // start 被拒：撤回折线，不留给下一次
+        return 0;
+    }
+    mock_.start();
+    return requestId;
 }
 
 std::uint64_t NavigationSession::start(const RoutePlanRequest& request) {
+    // 与 startSimulated(FixedTrack) 同口径：新开程 = 新路线，旧折线不得注入。
+    if (defaultPlanner_ != nullptr) defaultPlanner_->clearPolyline();
     return controller_.start(request);
 }
 

@@ -8,6 +8,11 @@
 // 其余字段原样透传；routeFailed 原样转发。生成失败（折线非法）时保留内层结果
 // 的 instructions，不静默丢结果。
 //
+// 折线一次性注入（2026-12-02 修复）：折线在首次 routeReady 消费后即失效——
+// 偏航重算/下一次 start() 产生的是新路线，继续按旧折线注入会得到与路线错配的
+// 引导和从旧起点起算的距离。装配层须随每条新路线重新 setPolyline（会话的
+// 折线重载 startSimulated 即此口径）。clearPolyline 供开程前显式清除。
+//
 // 线程：随 AsyncPlannerBridge::attachPlanner() 移入工作线程（内层规划器为子对象
 // 一并移入）。setPolyline 由 GUI 线程调用，内部互斥锁保护折线；工作线程在结果
 // 回流时读取。会话层仅在无在途请求时允许 setPolyline，竞态窗口最坏为"新折线

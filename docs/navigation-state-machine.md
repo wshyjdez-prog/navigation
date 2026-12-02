@@ -54,11 +54,19 @@ NavigationSession（src/navigation/NavigationSession.{h,cpp}，装配层）
 ## 5. 转向引导生成（GuidanceGenerator）设计要点
 
 - **算法（`DEC-20261202-4-guidance-01`，方案 B）**：相邻段方位角变化 Δ（归一化到 (−180, 180]，正=顺时针=右转）按可注入阈值分档映射 `GuidanceKind`：<10° 直行不提示 → 10–20° 继续直行 → 20–45° 微转 → 45–120° 转向 → 120–160° 急转 → ≥160° 掉头；首条 Depart、末条 ArriveDestination。
-- **开源组件**：段长用 Boost.Geometry haversine（R=6371008.8 m IUGG 平均球，BSL-1.0，与 1 号 roadmodel `DEC-20261126-1` 同库同口径，未改源码）；段方位角为球面初始方位角标准公式（自写）；分档口径参考 OSRM（BSD-2）/Valhalla（MIT）公开 turn-classification 思路，**未复制任何 GPL（Navit）代码**。方案选择为"仅本次忽略多方案对比"（组员 4 选定）。
+- **开源组件**：段长用 Boost.Geometry haversine（R=6371008.8 m IUGG 平均球，BSL-1.0，与 1 号 roadmodel `DEC-20261126-1` 同库同口径，未改源码）；段方位角为球面初始方位角标准公式（自写）；分档口径参考 OSRM（BSD-2）/Valhalla（MIT）公开 turn-classification 思路，**未复制任何 GPL（Navit）代码**。方案选择为"仅本次忽略多方案对比"（组员 4 选定）。2026-12-02 修复轮起，haversine/方位角经 `navigation/SphericalGeometry.{h,cpp}` 统一入口供引导与回放轨迹构造共用（口径同源）。
+- **短段并段（2026-12-02 修复）**：由短段（< minSegmentM，默认 2 m）连接的连续顶点归为一个"簇"——簇间连接段必为长段；内部簇的入方位 = 进入簇的长段方位、出方位 = 离开簇的长段方位、机动点沿程距离 = 簇入口顶点累计弧长。真实路网折线在路口常有米级短段，原"跳过短段两侧顶点"的实现会把整个转向一起丢掉（漏报）；无短段时每顶点自成簇，行为与逐顶点判定一致。
 - **输入边界**：折线由调用方提供（本类不读 3 号内部实现，符合契约 6.1 与 AGENTS §6）；真实 A* 路线折线由装配层接线时喂入，过渡期可用 1 号地图页导出轨迹点。
-- **产出语义**：`distanceToManeuverM` = 机动点沿路线起点的沿程距离（与状态机 `advanceGuidanceAndProgress` 推进语义一致）；`index` 从 0 单调递增；短段（<2 m）并段守卫抑制顶点噪声。
+- **产出语义**：`distanceToManeuverM` = 机动点沿路线起点的沿程距离（与状态机 `advanceGuidanceAndProgress` 推进语义一致）；`index` 从 0 单调递增。
 - **已知边界**：环岛/靠左/靠右（`RoundaboutEnter/Exit`、`KeepLeft/Right`）需要路网属性，折线输入不适用，不生成（如实标注，路网属性接入后扩展）。
-- **接线**：`GuidanceRoutePlanner` 装饰器拦截内层 `routeReady`，折线已设置且结果含路线时重写 `instructions`（3 号真实规划器不产引导），其余字段透传；`NavigationSession::startSimulated(request, polyline)` 折线重载用同一折线同时驱动回放轨迹（RouteTrackBuilder）与引导注入，默认规划器路径即得"路线 → 模拟定位 → 状态机 → 真实引导"全链路。
+- **接线（2026-12-02 修复：折线一次性注入）**：`GuidanceRoutePlanner` 装饰器拦截内层 `routeReady`，折线已设置且结果含路线时重写 `instructions`（3 号真实规划器不产引导），其余字段透传；**折线在首次回流消费后即失效**——偏航重算/下一次 `start()` 产生的是新路线，按旧折线注入会得到与路线错配的引导与从旧起点起算的距离，每条新路线须重新注入。`NavigationSession::startSimulated(request, polyline)` 折线重载用同一折线同时驱动回放轨迹（RouteTrackBuilder）与引导注入；`start()`/`startSimulated(request, track)` 开程前清除残留折线。
+- **`usePlanner` 替换语义（2026-12-02 修复）**：会话构造时已接默认规划器（装饰器包 stub），原桥的"只允许接入一次"断言使 `usePlanner()` 在 Debug 构建必崩（Release 则旧规划器泄漏且新旧同时收请求）。`AsyncPlannerBridge::attachPlanner` 改为替换语义（断开并回收旧规划器，控制器接线保持构造时一次）；替换后折线重载不可用（引导注入由调用方包装饰器，公共件）。
+
+### 5.1 模拟回放轨迹（RouteTrackBuilder）修复要点
+
+- 弧长改用 Boost.Geometry haversine（`SphericalGeometry` 统一入口，去掉自写等距圆柱投影）；段内插值度空间线性（米级演示段长误差可忽略）。
+- 每帧填写 `speedMps`（恒 = 配置速度）与 `bearingDeg`（所在段球面方位角），供 5 号仪表盘消费。
+- 帧时间戳 = 首帧时间 + 弧长/速度：末帧间隔随实际剩余距离折算（原固定整步长使末段隐含速度偏低）。
 
 ## 6. 测试覆盖
 
@@ -66,9 +74,9 @@ NavigationSession（src/navigation/NavigationSession.{h,cpp}，装配层）
 | --- | --- |
 | `navigation-state`（31 例） | 转换表逐条、偏航/重算去重、到达、定位丢失、权限拒绝、暂停、陈旧丢弃、stop 静默 |
 | `navigation-contracts`（16 例） | 契约事件/快照/错误码形状、非法事件、RecordingController 对照 |
-| `navigation-session`（6 场景） | 全链路到到达、偏航自动重算、暂停/恢复两层语义+单步、倍速/跳转/越界、stop 零回调+重新开程、Mock↔External 切换 |
-| `navigation-route-track`（6 例） | 路线折线等距采样、跨段插值、末点守卫、非法输入拒绝、与会话联通 |
-| `navigation-guidance`（11 例） | 分档/方向镜像/沿程距离（手算交叉验证 haversine）/短段并段/阈值注入/确定性/非法拒绝/会话全链路（折线开程→引导注入→guidanceUpdated 推进） |
+| `navigation-session`（7 场景） | 全链路到到达、偏航自动重算、暂停/恢复两层语义+单步、倍速/跳转/越界、stop 零回调+重新开程、Mock↔External 切换、**usePlanner 替换（Debug 断言回归 + 替换后仅新规划器收请求）** |
+| `navigation-route-track`（6 例） | 路线折线等距采样、跨段插值、末点守卫、非法输入拒绝、与会话联通（**弧长折算时间戳/每帧速度与方向**） |
+| `navigation-guidance`（13 例） | 分档/方向镜像/沿程距离（手算交叉验证 haversine）/**短段并段（路口米级短段转向不漏报）**/阈值注入/确定性/非法拒绝/**装饰器一次性注入**/会话全链路（折线开程→引导注入→guidanceUpdated 推进） |
 | `navigation-location` / `-fixtures` / `-demo` | 回放语义与五类样例一致性 |
 | 演示 | `p1-nav-state-demo`（模拟导航全链路 7 断言）、`p1-location-demo`、`p1-planner-demo` |
 

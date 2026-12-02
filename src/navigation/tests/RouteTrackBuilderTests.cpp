@@ -1,7 +1,7 @@
-// 4 号第 3 次作业：RouteTrackBuilder（规划路线折线 → 模拟回放轨迹）测试。
-// 覆盖：直线/折线等距采样、末点强制包含与整除不重复、时间戳严格递增、
-// 参数/坐标非法拒绝、经度方向米/度换算，以及与会话（NavigationSession）
-// 的联通：路线轨迹 → startSimulated → 沿线回放推进。
+// 4 号第 3 次作业（修复轮）：RouteTrackBuilder（规划路线折线 → 模拟回放轨迹）测试。
+// 覆盖：直线/折线等距采样、末点强制包含与整除不重复、时间戳按弧长/速度折算
+// （末帧间隔随剩余距离缩短）、每帧 speedMps/bearingDeg、参数/坐标非法拒绝，
+// 以及与会话（NavigationSession）的联通：路线轨迹 → startSimulated → 沿线回放推进。
 #include "navigation/NavigationSession.h"
 #include "navigation/RouteTrackBuilder.h"
 
@@ -23,16 +23,22 @@ using p1::navigation::RouteTrackBuilder;
 using p1::navigation::RouteTrackOptions;
 using p1::navigation::NavigationSession;
 
+// 球面弧长手算口径（与实现 Boost.Geometry haversine 交叉验证）：
+// 1° 弧长 = R·π/180（R = 6371008.8，IUGG 平均球）。
+constexpr double kEarthRadiusM = 6371008.8;
+constexpr double kMetresPerDeg = kEarthRadiusM * M_PI / 180.0;
+
 GeoCoordinate wgs84(double latDeg, double lonDeg) {
     return GeoCoordinate{CoordinateSystem::WGS84, latDeg, lonDeg, {}};
 }
 
-// 纬度方向：0.002° ≈ 222.64 m（WGS84 米/度纬度 111320 近似口径，期望值可手算）。
+// 纬度方向：0.002° ≈ 222.390 m（弧长公式手算）。
 class RouteTrackBuilderTests : public QObject {
     Q_OBJECT
 
 private slots:
-    // 直线（纯纬度方向）：等距采样 + 末点强制包含 + 时间戳严格递增。
+    // 直线（纯纬度方向）：等距采样 + 末点强制包含 + 时间戳按弧长/速度折算
+    // + 每帧 speedMps/bearingDeg（正北 0°）。
     void straightLineSampling() {
         RouteTrackOptions options;
         options.stepM = 15.0;
@@ -43,37 +49,55 @@ private slots:
             QStringLiteral("straight"));
         QVERIFY(track.has_value());
 
-        // 总长 ≈ 222.64 m：整步 15 m 采样 0..210（15 帧）+ 末点 222.64 → 16 帧。
+        // 总长 ≈ 222.390 m：整步 15 m 采样 0..210（15 帧）+ 末点 222.390 → 16 帧。
         QCOMPARE(track->frames.size(), std::size_t{16});
-        // 首帧 = 起点，末帧 = 终点（纬度方向往返换算守恒）。
+        // 首帧 = 起点，末帧 = 终点。
         QVERIFY(qFuzzyCompare(track->frames.front().coordinate.latitudeDeg, 39.900));
         QVERIFY(qFuzzyCompare(track->frames.back().coordinate.latitudeDeg, 39.902));
         QVERIFY(qFuzzyCompare(track->frames.front().coordinate.longitudeDeg, 116.400));
-        // 帧间沿程距离 ≈ 15 m（经度不变，只比纬度差）。
-        const double metresPerDegLat = options.metresPerDegLat;
+        // 帧间沿程距离 ≈ 15 m（经度不变，只比纬度差；弧长手算口径）。
         for (std::size_t i = 1; i + 1 < track->frames.size(); ++i) {
             const double deltaM = (track->frames[i].coordinate.latitudeDeg -
                                    track->frames[i - 1].coordinate.latitudeDeg) *
-                                  metresPerDegLat;
+                                  kMetresPerDeg;
             QVERIFY(std::abs(deltaM - 15.0) < 1e-6);
         }
-        // 时间戳严格递增；步长 = llround(15/8.33*1000) = 1801 ms。
-        for (std::size_t i = 1; i < track->frames.size(); ++i) {
-            QVERIFY(track->frames[i].timestampMs > track->frames[i - 1].timestampMs);
-            QCOMPARE(track->frames[i].timestampMs - track->frames[i - 1].timestampMs,
-                     qint64{1801});
+        // 时间戳 = 首帧时间 + 弧长/速度（毫秒）：整步帧弧长为 15 的整数倍。
+        for (std::size_t i = 0; i + 1 < track->frames.size(); ++i) {
+            QCOMPARE(track->frames[i].timestampMs,
+                     options.startTimestampMs +
+                         static_cast<qint64>(std::llround(
+                             static_cast<double>(i) * 15.0 / options.speedMps * 1000.0)));
         }
-        QCOMPARE(track->frames.front().timestampMs, 1767225600000LL);
+        // 末帧（剩余 ≈ 12.39 m）间隔按实际剩余距离折算：≈ 1487 ms < 整步 1801 ms。
+        const qint64 lastInterval = track->frames.back().timestampMs -
+                                    track->frames[track->frames.size() - 2].timestampMs;
+        QVERIFY2(lastInterval < 1500,
+                 qPrintable(QString::number(lastInterval)));
+        const double totalM = 0.002 * kMetresPerDeg;
+        QCOMPARE(track->frames.back().timestampMs,
+                 options.startTimestampMs +
+                     static_cast<qint64>(std::llround(totalM / options.speedMps * 1000.0)));
+        // 每帧速度/方向：匀速回放、正北 0°（纯纬度方向段）。
+        for (const auto& frame : track->frames) {
+            QVERIFY(frame.speedMps.has_value());
+            QCOMPARE(*frame.speedMps, options.speedMps);
+            QVERIFY(frame.bearingDeg.has_value());
+            QVERIFY2(std::abs(*frame.bearingDeg) < 0.01 ||
+                         std::abs(*frame.bearingDeg - 360.0) < 0.01,
+                     qPrintable(QString::number(*frame.bearingDeg)));
+        }
         // 样本元数据：Mock 来源、精度、数据版本。
         QCOMPARE(track->frames.front().source, SourceKind::Mock);
         QCOMPARE(track->frames.front().horizontalAccuracyM, 5.0);
         QCOMPARE(track->dataVersion, QStringLiteral("v1"));
     }
 
-    // 折线（L 形，经度方向）：跨段插值正确、末点 = 终点、整除时末点不重复。
+    // 折线（L 形，经度方向）：跨段插值正确、末点 = 终点、整除时末点不重复、
+    // 每帧方向 = 所在段方位角（东 90° / 北 0°）。
     void polylineAcrossSegments() {
-        // L 形：先纯经度 0.002°（≈170.8 m @39.9°），再纯纬度 0.002°（≈222.6 m）。
-        const double metresPerDegLon = 111320.0 * std::cos(39.9 * M_PI / 180.0);
+        // L 形：先纯经度 0.002°（≈170.8 m @39.9°），再纯纬度 0.002°（≈222.4 m）。
+        const double metresPerDegLon = kMetresPerDeg * std::cos(39.9 * M_PI / 180.0);
         const auto track = RouteTrackBuilder::buildFromPolyline(
             {wgs84(39.900, 116.400), wgs84(39.900, 116.402), wgs84(39.902, 116.402)},
             RouteTrackOptions{}, QStringLiteral("l-shape"));
@@ -82,27 +106,30 @@ private slots:
         // 末帧 = 终点；首帧 = 起点。
         QVERIFY(qFuzzyCompare(track->frames.back().coordinate.latitudeDeg, 39.902));
         QVERIFY(qFuzzyCompare(track->frames.back().coordinate.longitudeDeg, 116.402));
-        // 整步长度：步长 15 m 是否整除总长（≈393.4 m）都不应产生重复末帧——
-        // 相邻两帧位置不重合（末帧守卫）。
+        // 相邻两帧位置不重合（末帧守卫）且弦长 ≤ 步长（拐角处跨角弦长自然 < step）。
         for (std::size_t i = 1; i < track->frames.size(); ++i) {
             const double dLat = (track->frames[i].coordinate.latitudeDeg -
-                                 track->frames[i - 1].coordinate.latitudeDeg) * 111320.0;
-            const double dLon = (track->frames[i].coordinate.longitudeDeg -
-                                 track->frames[i - 1].coordinate.longitudeDeg) *
-                                metresPerDegLon;
-            QVERIFY(std::sqrt(dLat * dLat + dLon * dLon) > 1e-9);
-        }
-        // 每帧弧长位置恒为 step 的整数倍（全局等距采样）；相邻帧的直线弦长
-        // 在拐角处自然 < step（跨角弦长），故只断言弦长 ≤ step、且不重合。
-        for (std::size_t i = 1; i < track->frames.size(); ++i) {
-            const double dLat = (track->frames[i].coordinate.latitudeDeg -
-                                 track->frames[i - 1].coordinate.latitudeDeg) * 111320.0;
+                                 track->frames[i - 1].coordinate.latitudeDeg) * kMetresPerDeg;
             const double dLon = (track->frames[i].coordinate.longitudeDeg -
                                  track->frames[i - 1].coordinate.longitudeDeg) *
                                 metresPerDegLon;
             const double segM = std::sqrt(dLat * dLat + dLon * dLon);
-            QVERIFY2(segM > 1e-9 && segM <= 15.0 + 1e-6,
+            QVERIFY2(segM > 1e-9 && segM <= 15.0 + 1e-3,
                      qPrintable(QStringLiteral("frame %1: %2 m").arg(i).arg(segM, 0, 'f', 12)));
+        }
+        // 每帧方向 = 所在段方位角：东段（前半）≈ 90°，北段（后半）≈ 0°。
+        const std::size_t half = track->frames.size() / 2;
+        for (std::size_t i = 0; i < track->frames.size(); ++i) {
+            const auto& frame = track->frames[i];
+            QVERIFY(frame.bearingDeg.has_value());
+            const double bearing = *frame.bearingDeg;
+            if (i < half) {
+                QVERIFY2(std::abs(bearing - 90.0) < 0.01,
+                         qPrintable(QStringLiteral("frame %1: %2").arg(i).arg(bearing)));
+            } else {
+                QVERIFY2(bearing < 0.01 || std::abs(bearing - 360.0) < 0.01,
+                         qPrintable(QStringLiteral("frame %1: %2").arg(i).arg(bearing)));
+            }
         }
     }
 
