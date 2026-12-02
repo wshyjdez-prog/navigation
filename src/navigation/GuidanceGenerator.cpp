@@ -1,16 +1,13 @@
 // 4 号第 3 次作业：转向引导生成实现。算法与口径见头文件说明。
 //
-// 几何原语（开源，方案 B 的"开源算法"落点）：
-//   - Boost.Geometry haversine 球面距离（R = 6371008.8 m，与 1 号 roadmodel 同口径，
-//     BSL-1.0；源码未修改）。
-//   - 段方位角：球面初始方位角（initial bearing）标准公式
-//     θ = atan2( sin Δλ·cos φ2 , cos φ1·sin φ2 − sin φ1·cos φ2·cos Δλ )
-//     自写实现（参考文献口径：aviation formulary / OSRM bearing 计算公开做法）。
+// 几何原语（开源，方案 B 的"开源算法"落点，2026-12-02 修复轮收敛到
+// navigation/SphericalGeometry.{h,cpp} 统一入口）：
+//   - Boost.Geometry haversine 球面距离（R = 6371008.8 m，与 1 号 roadmodel
+//     同口径，BSL-1.0；源码未修改）。
+//   - 段方位角：球面初始方位角（initial bearing）标准公式。
 #include "navigation/GuidanceGenerator.h"
 
-#include <boost/geometry.hpp>
-#include <boost/geometry/algorithms/distance.hpp>
-#include <boost/geometry/strategies/spherical/distance_haversine.hpp>
+#include "navigation/SphericalGeometry.h"
 
 #include <cmath>
 
@@ -20,34 +17,6 @@ namespace {
 using contracts::GeoCoordinate;
 using contracts::GuidanceInstruction;
 using contracts::GuidanceKind;
-
-constexpr double kDegToRad = M_PI / 180.0;
-constexpr double kRadToDeg = 180.0 / M_PI;
-// 与 1 号 roadmodel（DEC-20261126-1-road-model-01）同口径：IUGG 平均球半径。
-constexpr double kMeanEarthRadiusM = 6371008.8;
-
-namespace bg = boost::geometry;
-using SphericalPoint = bg::model::point<double, 2, bg::cs::spherical_equatorial<bg::degree>>;
-
-double haversineM(const GeoCoordinate& a, const GeoCoordinate& b) {
-    const bg::strategy::distance::haversine<double> strategy{kMeanEarthRadiusM};
-    // spherical_equatorial 坐标序为（经度, 纬度），度。
-    return bg::distance(SphericalPoint{a.longitudeDeg, a.latitudeDeg},
-                        SphericalPoint{b.longitudeDeg, b.latitudeDeg}, strategy);
-}
-
-// 球面初始方位角（度，[0, 360)）：a → b 的行进方向，正北为 0、顺时针增。
-double bearingDeg(const GeoCoordinate& a, const GeoCoordinate& b) {
-    const double lat1 = a.latitudeDeg * kDegToRad;
-    const double lat2 = b.latitudeDeg * kDegToRad;
-    const double dLon = (b.longitudeDeg - a.longitudeDeg) * kDegToRad;
-    const double y = std::sin(dLon) * std::cos(lat2);
-    const double x = std::cos(lat1) * std::sin(lat2) -
-                     std::sin(lat1) * std::cos(lat2) * std::cos(dLon);
-    double deg = std::atan2(y, x) * kRadToDeg;
-    if (deg < 0.0) deg += 360.0;
-    return deg;
-}
 
 // 方位角变化归一化到 (-180, 180]：正值 = 顺时针（右转）。
 double normalizedDeltaDeg(double from, double to) {
@@ -102,16 +71,38 @@ GuidanceGenerator::generate(const std::vector<GeoCoordinate>& polyline,
 
     const std::size_t n = polyline.size();
 
-    // ── 段长与方位角（haversine 开源原语；方位角标准公式） ────────────────────
+    // ── 段长与方位角（Boost.Geometry haversine；方位角标准公式） ────────────────
     std::vector<double> segM(n - 1, 0.0);    // 第 i 段 = 顶点 i → i+1
     std::vector<double> segBearing(n - 1, 0.0);
     for (std::size_t i = 0; i + 1 < n; ++i) {
         segM[i] = haversineM(polyline[i], polyline[i + 1]);
-        segBearing[i] = bearingDeg(polyline[i], polyline[i + 1]);
+        segBearing[i] = sphericalBearingDeg(polyline[i], polyline[i + 1]);
     }
     // 全长（引导沿程距离口径）。
     std::vector<double> cumulative(n, 0.0);
     for (std::size_t i = 1; i < n; ++i) cumulative[i] = cumulative[i - 1] + segM[i - 1];
+
+    // ── 短段并段（2026-12-02 修复：由"跳过顶点"改为真并段） ─────────────────────
+    // 由短段（< minSegmentM）连接的连续顶点归为一个"簇"：真实路网折线在路口
+    // 常有米级短段，若直接跳过其顶点会把整个转向一起丢掉（漏报）。并段语义：
+    //   - 簇间连接段必为长段（簇在非短段处切开）；
+    //   - 内部簇 j 的入方位 = 进入簇的长段方位（segBearing[簇 j-1 出口]）；
+    //     出方位 = 离开簇的长段方位（segBearing[簇 j 出口]）；
+    //   - 机动点沿程距离 = 簇入口顶点的累计弧长（转角发生在簇内，跨度 ≤ 短段）。
+    // 无短段时每个顶点自成簇，行为与逐顶点判定完全一致（既有手算期望不变）。
+    std::vector<std::size_t> clusterId(n, 0);
+    std::size_t clusters = 1;
+    for (std::size_t i = 1; i < n; ++i) {
+        if (segM[i - 1] >= thresholds.minSegmentM) ++clusters; // 长段处切簇
+        clusterId[i] = clusters - 1;
+    }
+    std::vector<std::size_t> clusterEntry(clusters, 0);
+    std::vector<std::size_t> clusterExit(clusters, 0);
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::size_t c = clusterId[i];
+        if (i == 0 || clusterId[i - 1] != c) clusterEntry[c] = i; // 簇首
+        clusterExit[c] = i;                                        // 簇尾
+    }
 
     // ── 指令序列：出发 → 各机动点 → 到达 ─────────────────────────────────────
     std::vector<GuidanceInstruction> instructions;
@@ -122,11 +113,10 @@ GuidanceGenerator::generate(const std::vector<GeoCoordinate>& polyline,
     depart.index = 0;
     instructions.push_back(depart);
 
-    for (std::size_t i = 1; i + 1 < n; ++i) { // 内部顶点 = 潜在机动点
-        // 短段守卫：相邻任一段短于 minSegmentM 视为顶点噪声，该顶点不作机动点。
-        if (segM[i - 1] < thresholds.minSegmentM || segM[i] < thresholds.minSegmentM)
-            continue;
-        const double delta = normalizedDeltaDeg(segBearing[i - 1], segBearing[i]);
+    // 内部簇（首/末簇为路线端点）= 潜在机动点。
+    for (std::size_t j = 1; j + 1 < clusters; ++j) {
+        const double delta =
+            normalizedDeltaDeg(segBearing[clusterExit[j - 1]], segBearing[clusterExit[j]]);
         const double absDelta = std::abs(delta);
         if (absDelta < thresholds.straightMaxDeg) continue; // 直行不提示
 
@@ -143,7 +133,7 @@ GuidanceGenerator::generate(const std::vector<GeoCoordinate>& polyline,
         GuidanceInstruction ins;
         ins.kind = kind;
         ins.text = guidanceText(kind);
-        ins.distanceToManeuverM = cumulative[i];
+        ins.distanceToManeuverM = cumulative[clusterEntry[j]];
         ins.index = static_cast<std::uint32_t>(instructions.size());
         instructions.push_back(ins);
     }

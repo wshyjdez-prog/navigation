@@ -34,6 +34,8 @@
 | 28 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 桌面对话、本机代码编辑、编译外部 FMM 19ef34e、统一基线 Ubuntu 24.04.5 虚拟机内构建/CTest、湖北真实数据匹配实测 | 地图右键设为轨迹点、导出轨迹点、进行地图匹配 |
 | 29 | 4 | WorkBuddy 桌面应用 | GLM-5.3-Flash | Agent 模式对话、代码/测试编写、VirtualBox SSH 驱动虚拟机 git/CMake/Ninja/CTest | 第三次作业：导航状态机五态转换、偏航去抖、重算去重、GeoClue2 定位适配与全量验证；12-01 基于新 main 复验 |
 | 30 | 4 | WorkBuddy 桌面应用 | GLM-5.3-Flash | Agent 模式对话、第三方分析逐条源码核对、git 凭据/REST API 开 PR 并合并、VirtualBox GUI/SSH 驱动虚拟机（GDM 自动登录、抓屏）与构建/CTest | 第三次作业 PR #18 合入 main；核对第三方分析 8 条；虚拟机图形会话黑屏修复；GeoClue2 三处解析缺陷修复 |
+| 31 | 4 | WorkBuddy 桌面应用 | GLM-5.3 | Agent 模式对话、开源算法适用性梳理、代码与测试实现、git/REST API 开 PR 并合并、SSH 驱动虚拟机构建/CTest | 转向引导生成（GuidanceGenerator/GuidanceRoutePlanner/折线重载，DEC-20261202-4-guidance-01）；PR #22 合入 main |
+| 32 | 4 | WorkBuddy 桌面应用 | GLM-5.3 | Agent 模式对话、第三方分析逐条源码核对、代码修复与测试、SSH 驱动虚拟机构建/CTest | 第三方核对四项修复（usePlanner 替换语义/短段真并段/折线一次性注入/轨迹弧长与帧字段）；记录补录（阈值确认原文、X06 DEC、我的理解格式） |
 
 ## 1. AI使用详情
 
@@ -1636,9 +1638,9 @@ AI回答：
 >
 > - 到达半径 25 m（候选 10/25/50）；定位丢失 30 s 中止（候选 10/30/60）；精度 >50 m 不参与判定；回归判定对称候选 2（≤15 m 持续 ≥3 s 回归，不发重算）；暂停冻结偏航计时。
 >
-> 我的理解：待用户自己填写。
->
-> 是否采用，以及原因：转换表与偏航/重算策略为契约既定，照抄编码无可选空间；补定阈值以 GNSS 噪声量级（水平精度典型 5–10 m）为依据推荐并采纳；回归判定选对称方案以避免偏航抖动触发无谓重算。
+我的理解：待用户自己填写。
+
+是否采用，以及原因：转换表与偏航/重算策略为契约既定，照抄编码无可选空间；补定阈值以 GNSS 噪声量级（水平精度典型 5–10 m）为依据推荐并采纳；回归判定选对称方案以避免偏航抖动触发无谓重算。
 >
 > 验证（2026-11-26：虚拟机全新克隆 main@3091c8b + 本轮提交）：
 >
@@ -1683,9 +1685,9 @@ AI回答（要点）：
 > - DesktopId：默认值经 `defaultGeoClue2DesktopId()` 解析——存在 `/.flatpak-info`（Flatpak 沙箱）时为 `cn.p1.Navigation`（与 1 号 flatpak 清单 app-id 一致），原生安装仍为 `p1-navigation`（与已装 `p1-navigation.desktop` 一致）。
 > - 测试：`GeoClue2Tests` 新增 `timestampParsing`（list/缺失/形态不符/空指针 6 组断言；QDBusArgument 分支由真机联调覆盖，试错见验证节）；`parameterValidation` 改为校验默认 DesktopId 解析。
 >
-> 我的理解：待用户自己填写。
->
-> 是否采用，以及原因：三处均为已核实的实现缺陷（时间戳错误影响偏航计时与到达判定的样本时刻口径；海拔语义错误产生错误的垂直精度数据；DesktopId 不一致会导致 Flatpak 分发下 GeoClue2 授权失败），修复口径以 GeoClue2 D-Bus API 文档约定为准，无设计抉择。
+我的理解：待用户自己填写。
+
+是否采用，以及原因：三处均为已核实的实现缺陷（时间戳错误影响偏航计时与到达判定的样本时刻口径；海拔语义错误产生错误的垂直精度数据；DesktopId 不一致会导致 Flatpak 分发下 GeoClue2 授权失败），修复口径以 GeoClue2 D-Bus API 文档约定为准，无设计抉择。
 >
 > 验证（2026-12-01，虚拟机全新克隆 main@84beb02 + 修复提交 `47e5956`，目录 `~/navigation-m4fix`）：
 >
@@ -1722,10 +1724,48 @@ AI回答（要点）：
 > - `NavigationSession::startSimulated(request, 折线)` 重载：一条 WGS84 折线同时驱动回放轨迹与真实引导，默认路径即"路线 → 模拟定位 → 状态机 → 真实引导"全链路。
 > - 测试 `navigation-guidance` 11 例：分档/镜像/沿程距离手算交叉验证 haversine/短段并段/阈值注入/确定性/非法拒绝/会话全链路。
 >
-> 我的理解：待用户自己填写。
->
-> 是否采用，以及原因：方案 B——与 1 号 roadmodel 同库同口径避免距离漂移，几何原语复用成熟实现；候选对比与"忽略"记法见 `DEC-20261202-4-guidance-01`。
+我的理解：待用户自己填写。
+
+是否采用，以及原因：方案 B——与 1 号 roadmodel 同库同口径避免距离漂移，几何原语复用成熟实现；候选对比与"忽略"记法见 `DEC-20261202-4-guidance-01`。
 >
 > 验证（2026-12-02，虚拟机 `~/navigation-m4gd` 统一构建）：configure/build 0 错误，4 号代码零警告（3 条既有警告均为 2 号 MapAreas ×2、5 号 MapScene ×1）；全量 CTest **29/29**（新增 navigation-guidance 11 例 477 ms，原 28 项无回归）。库引入 Boost::headers（find_package Boost 1.74 REQUIRED，VM 自带 1.74）。
 >
 > 已知缺口（如实）：环岛与靠左/靠右车道提示需路网属性输入，折线输入不适用；路线折线由 1 号集成时喂入（`startSimulated` 重载已备接口）；偏离量归 3 号给出（契约第 6.1/第 8 节），4 号不自算，此前"方案 B 自算偏离量"的提案已按契约撤回，改为需求方口径（3 号在 MapMatchResult 补两字段，由组长集成协调）。
+
+### 对话 32：第三方核对四项修复与记录补录
+
+对话编号：32（4 号；记录 ID：`20261202-member4-fixes-01`）
+
+日期：2026-12-02（Asia/Shanghai）。
+
+场景：用户提供第三方核对长文（针对 PR #21/#22 新内容：崩溃、短段漏报、陈旧折线、轨迹字段/时间戳/投影、记录缺项），逐条源码核实全部属实后修复。①`usePlanner()` Debug 崩溃（桥"只接一次"断言 × 会话构造已接默认规划器，#20 引入）→ 桥改替换语义；②路口米级短段转向漏报（"并段"注释与实现不符，实为跳顶点）→ 真并段（短段连接顶点归簇）；③引导折线永不清除致重算/新开程错配 → 一次性注入 + 开程前清除；④回放轨迹缺速度/方向、末帧间隔未折算、自写等距圆柱投影 → 弧长/时间戳/字段修复并新增 `SphericalGeometry` 统一入口。另按用户指示补录记录：阈值确认原文"1确认"、X06 第 3 次方案 B 记录（`DEC-20261202-4-x06-01`）、引导 DEC 确认原文"忽略+做 B"、对话 29/30/31"我的理解"移出引用块。
+
+工具：WorkBuddy 桌面应用（Agent 模式）；Windows 侧 git；SSH 驱动虚拟机（Ubuntu 24.04 / Qt 6.4.2）内 CMake、Ninja、CTest。
+
+提示词（关键请求原文）：
+
+```text
+是不是还有以下问题：你没有用我的补丁，而是另外合入了 PR #21 和 #22（包括自己写的 RouteTrackBuilder 和转向引导）。我逐个核对这些新内容。
+```
+
+（其余为合入确认类指示；完整问题清单见场景与 AI 回答。）
+
+AI回答（要点）：
+
+> 核对结论：四项代码问题全部属实（usePlanner Debug 崩溃退出码 134、1.5 m 短段致右转整体消失、折线陈旧注入、轨迹帧缺 speedMps/bearingDeg 且末帧间隔固定整步长）；记录缺项亦属实（"1确认"、X06 方案 B、确认原文、我的理解格式）。"只有默认桩规划器注入引导"一项属既定设计（装饰器为公共件，调用方包装），但结合崩溃修复一并明确。
+>
+> 修复（提交 `eac0e54`，分支 `codex/member-4/assignment3-fixes`，基于 main@269d81a，16 文件 +466/−183）：
+>
+> - `AsyncPlannerBridge::attachPlanner` 替换语义：控制器接线移至构造时一次；旧规划器断开连接后入 `retired_` 列表、析构时确定性回收（不依赖工作线程处理 DeferredDelete）。`NavigationSession::usePlanner` 替换后置空 `defaultPlanner_`。
+> - `GuidanceGenerator` 真并段：短段连接的连续顶点归簇，入/出方位取簇边界长段方位，机动点距离取簇入口累计弧长；无短段时与逐顶点判定一致（既有手算期望不变）。
+> - `GuidanceRoutePlanner` 折线一次性注入（首次 routeReady 消费即失效）；`start()`/`startSimulated(request, track)` 开程前清除残留折线；折线重载内联开程（不再委托会清折线的 FixedTrack 重载）。
+> - `RouteTrackBuilder`：每帧 `speedMps`/`bearingDeg`；时间戳 = 首帧时间 + 弧长/速度（末帧按剩余距离折算）；弧长 Boost.Geometry haversine（`SphericalGeometry.{h,cpp}` 统一入口，去自写等距圆柱投影，`metresPerDegLat` 选项移除）。
+> - 测试：`navigation-session` 7 场景（新增 `plannerReplacement`：替换不崩 + 仅新规划器收请求 + 二次替换）、`navigation-guidance` 13 例（新增 `shortSegmentMergedNotSkipped`/`shortSegmentStraightStaysSilent`/`decoratorPolylineIsOneShot`，原短段用例改写）、`navigation-route-track` 断言重写（弧长时间戳/速度/方向/末帧间隔）。
+
+我的理解：待用户自己填写。
+
+是否采用，以及原因：已实现并经虚拟机验证（见下），待用户确认推送。修复均针对已核实缺陷，方案为最小改动（未改契约接口；`RouteTrackOptions::metresPerDegLat` 移除属 4 号自有新增 API，无外部消费方）。
+
+> 验证（2026-12-02，虚拟机 `~/navigation-m4gd`，分支 `fixes` = 本提交）：构建 0 错误、4 号零警告；全量 CTest 首跑 28/29——唯一失败为 1 号 voice-adapter（冷启动抖动，单独复跑 48.11 s 通过，既有现象非回归），导航相关（state/contracts/session/route-track/guidance/integration/geoclue2 及全部 demo）通过。
+>
+> 已知缺口（如实）：会话接入应用归 1/5 号（`src/app`/`src/ui` 零引用，待联调）；偏离距离来源归 3 号（`MapMatchResult` 两字段，待联调）；真实 A* 接入（`usePlanner` 路径已修复，待 3 号规划器就绪后集成验证）。

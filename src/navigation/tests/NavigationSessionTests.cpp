@@ -141,10 +141,77 @@ RoutePlanRequest makeRequest() {
     return request;
 }
 
+// 替换用确定性规划器：立即回流、路线距离可区分于 stub（1234.5 m）、计数可观测。
+// 2026-12-02 修复回归：usePlanner() 此前在 Debug 构建触发桥的"只接一次"断言崩溃。
+class ImmediatePlanner final : public RoutePlanner {
+    Q_OBJECT
+public:
+    int requests = 0;
+    std::uint64_t requestRoute(const RoutePlanRequest& request) override {
+        ++requests;
+        RoutePlanResult result;
+        result.requestId = request.requestId;
+        RoutePlanRef route;
+        route.routeId = QStringLiteral("immediate-%1").arg(request.requestId);
+        route.dataVersion = request.dataVersion;
+        route.geometryRef = QStringLiteral("immediate://route");
+        route.totalDistanceM = 1234.5; // 与 stub 的 haversine 直线距离可区分
+        route.totalDurationSec = 100.0;
+        route.source = SourceKind::Mock;
+        route.requestId = request.requestId;
+        result.route = route;
+        GuidanceInstruction depart;
+        depart.kind = GuidanceKind::Depart;
+        depart.text = QStringLiteral("出发（测试规划器）");
+        depart.distanceToManeuverM = 0.0;
+        depart.index = 0;
+        GuidanceInstruction arrive;
+        arrive.kind = GuidanceKind::ArriveDestination;
+        arrive.text = QStringLiteral("到达目的地（测试规划器）");
+        arrive.distanceToManeuverM = 1234.5;
+        arrive.index = 1;
+        result.instructions = {depart, arrive};
+        emit routeReady(result);
+        return request.requestId;
+    }
+    void cancel(std::uint64_t) override {}
+};
+
 class NavigationSessionTests : public QObject {
     Q_OBJECT
 
 private slots:
+    // usePlanner 替换语义（2026-12-02 修复回归）：构造时已接默认规划器（引导注入
+    // 装饰器包 stub），usePlanner 替换后 Debug 不再触发桥断言；规划结果来自新
+    // 规划器（非 stub 假路线）；停止后可再次替换。折线重载此后不可用（返回 0）。
+    void plannerReplacement() {
+        NavigationSession session;
+        auto* custom = new ImmediatePlanner;
+        QVERIFY(session.usePlanner(custom)); // 此前 Debug 在此崩溃（退出码 134）
+
+        QVERIFY(session.start(makeRequest()) != 0);
+        QVERIFY(waitFor([&] { return session.status() == NavigationStatus::Navigating; }));
+        QCOMPARE(custom->requests, 1);
+        const auto snap = session.snapshot();
+        QVERIFY(snap.route.has_value());
+        QCOMPARE(snap.route->totalDistanceM, 1234.5); // 来自替换后的规划器
+        session.stop();
+
+        // 停止回 Idle 后可再次替换（旧 custom 由桥回收，不影响新规划器）。
+        auto* second = new ImmediatePlanner;
+        QVERIFY(session.usePlanner(second));
+        QVERIFY(session.start(makeRequest()) != 0);
+        QVERIFY(waitFor([&] { return second->requests == 1; }));
+        QVERIFY(waitFor([&] { return session.status() == NavigationStatus::Navigating; }));
+        session.stop();
+
+        // 已换真实规划器后折线重载不可用（引导注入归调用方包装，如实拒绝）。
+        QCOMPARE(session.startSimulated(makeRequest(), std::vector<GeoCoordinate>{
+                          GeoCoordinate{CoordinateSystem::WGS84, 39.900, 116.400, {}},
+                          GeoCoordinate{CoordinateSystem::WGS84, 39.902, 116.400, {}}}),
+                 0ULL);
+    }
+
     // 全链路（全程沿线行驶）：startSimulated → Planning → Navigating
     // （快照/引导/事件经会话转发）→ 最后一帧贴近终点 → Arrived。
     void simulatedJourneyToArrival() {

@@ -2,14 +2,17 @@
 // 经 NavigationSession 折线重载）测试。
 //
 // 纯函数部分：分类分档（直行/继续/微转/转向/急转/掉头）、方向镜像（左/右）、
-// 沿程距离（与状态机推进语义一致）、短段并段、非法输入拒绝。
-// 会话联通部分：折线重载 startSimulated → 规划回流注入真实引导（替换 stub 占位）
-// → 状态机沿程推进 guidanceUpdated（出发 → 右转）。
+// 沿程距离（与状态机推进语义一致）、短段并段（2026-12-02 修复：路口米级短段
+// 并入簇后转向不漏报）、非法输入拒绝。
+// 会话联通部分：折线重载 startSimulated → 规划回流一次性注入真实引导（替换
+// stub 占位）→ 状态机沿程推进 guidanceUpdated（出发 → 右转）。
 //
 // 距离期望值在测试内独立手算（等弧长公式），与实现的 Boost.Geometry haversine
 // 交叉验证（非同源复述）。方位角在赤道构造为精确角度（小角度下 atan2 精确）。
 #include "navigation/GuidanceGenerator.h"
+#include "navigation/GuidanceRoutePlanner.h"
 #include "navigation/NavigationSession.h"
+#include "navigation/StubRoutePlanner.h"
 
 #include <QtTest>
 
@@ -22,8 +25,10 @@ namespace {
 using namespace p1::contracts;
 using p1::navigation::FixedTrack;
 using p1::navigation::GuidanceGenerator;
+using p1::navigation::GuidanceRoutePlanner;
 using p1::navigation::GuidanceThresholds;
 using p1::navigation::NavigationSession;
+using p1::navigation::StubRoutePlanner;
 
 constexpr double kDegStep = 0.001; // 赤道 1 步 ≈ 111.195 m（弧长公式手算）
 constexpr double kStepM = 6371008.8 * kDegStep * M_PI / 180.0;
@@ -148,13 +153,30 @@ private slots:
         QCOMPARE(result->size(), std::size_t{2});
     }
 
-    // 短段并段：1 m 段两侧顶点不作机动点（顶点噪声守卫）。
-    void shortSegmentSuppressed() {
-        // P0 → P1 北 111 m → P2 北 1 m → P3 东 111 m（P1、P2 均被短段守卫抑制）。
+    // 短段并段（2026-12-02 修复）：路口米级短段并入簇，转向不漏报。
+    // P0 → P1 北 111 m → P2 北 1 m（短段）→ P3 东 111 m：P1/P2 归为一簇，
+    // 入方位 = P0→P1（北）、出方位 = P2→P3（东）→ 右转在 P1（沿程 111 m）。
+    void shortSegmentMergedNotSkipped() {
         const double oneMeterDeg = 1.0 / kStepM * kDegStep;
         const auto result = GuidanceGenerator::generate(
             {wgs84(0.0, 0.0), wgs84(kDegStep, 0.0), wgs84(kDegStep + oneMeterDeg, 0.0),
              wgs84(kDegStep + oneMeterDeg, kDegStep)});
+        QVERIFY(result.has_value());
+        QCOMPARE(result->size(), std::size_t{3}); // 出发 + 右转 + 到达（不再整体消失）
+        QCOMPARE((*result)[1].kind, GuidanceKind::TurnRight);
+        // 机动点沿程距离 = 簇入口顶点 P1 的累计弧长（手算交叉验证）。
+        QVERIFY2(std::abs((*result)[1].distanceToManeuverM - kStepM) < 1e-6,
+                 qPrintable(QString::number((*result)[1].distanceToManeuverM)));
+        QCOMPARE((*result)[1].index, 1u);
+        QVERIFY(std::abs((*result)[2].distanceToManeuverM - (2 * kStepM + 1.0)) < 1e-6);
+    }
+
+    // 短段并段不产生伪转向：直线上的米级短段并段后 Δ 仍为 0，无中间指令。
+    void shortSegmentStraightStaysSilent() {
+        const double oneMeterDeg = 1.0 / kStepM * kDegStep;
+        const auto result = GuidanceGenerator::generate(
+            {wgs84(0.0, 0.0), wgs84(kDegStep, 0.0), wgs84(kDegStep + oneMeterDeg, 0.0),
+             wgs84(2 * kDegStep + oneMeterDeg, 0.0)});
         QVERIFY(result.has_value());
         QCOMPARE(result->size(), std::size_t{2}); // 仅出发 + 到达
     }
@@ -183,7 +205,31 @@ private slots:
         QVERIFY(!GuidanceGenerator::generate({wgs84(0.0, 181.0), wgs84(0.0, 0.0)}).has_value());
     }
 
-    // 会话全链路：折线重载 → 规划回流注入真实引导（出发/右转，替换 stub 占位）
+    // 装饰器一次性注入（2026-12-02 修复）：折线在首次规划回流消费后失效——
+    // 第二次请求（对应偏航重算/新路线）不再按旧折线注入（返回内层原结果）。
+    void decoratorPolylineIsOneShot() {
+        GuidanceRoutePlanner planner(new StubRoutePlanner());
+        std::vector<RoutePlanResult> results;
+        QObject::connect(&planner, &RoutePlanner::routeReady,
+                         [&results](const RoutePlanResult& r) { results.push_back(r); });
+
+        // L 形折线（北 111 m → 东 111 m）：注入后 instructions = 出发/右转/到达。
+        planner.setPolyline(
+            {wgs84(0.0, 0.0), wgs84(kDegStep, 0.0), wgs84(kDegStep, kDegStep)});
+        planner.requestRoute(makeRequest());
+        QVERIFY(waitFor([&] { return results.size() == 1; }));
+        QCOMPARE(results[0].instructions.size(), std::size_t{3});
+        QCOMPARE(results[0].instructions[1].kind, GuidanceKind::TurnRight);
+
+        // 同一装饰器再请求（无新折线）：透传内层 stub 占位，不再注入旧折线。
+        planner.requestRoute(makeRequest());
+        QVERIFY(waitFor([&] { return results.size() == 2; }));
+        QCOMPARE(results[1].instructions.size(), std::size_t{2});
+        QCOMPARE(results[1].instructions[0].kind, GuidanceKind::Depart);
+        QCOMPARE(results[1].instructions[1].kind, GuidanceKind::ArriveDestination);
+    }
+
+    // 会话全链路：折线重载 → 规划回流一次性注入真实引导（出发/右转，替换 stub 占位）
     // → 沿程推进 guidanceUpdated（越过机动点后当前引导 = 右转）。
     void sessionPolylineDrivesGuidance() {
         NavigationSession session;

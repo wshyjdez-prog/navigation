@@ -29,7 +29,10 @@ add_library(p1_navigation STATIC
     GuidanceGenerator.h
     GuidanceGenerator.cpp
     GuidanceRoutePlanner.h
-    GuidanceRoutePlanner.cpp)
+    GuidanceRoutePlanner.cpp
+    # 修复轮：球面几何原语统一入口（haversine/方位角，Boost.Geometry）。
+    SphericalGeometry.h
+    SphericalGeometry.cpp)
 # 子目录中相对路径 src 会解析为 src/navigation/src，故使用绝对路径。
 target_include_directories(p1_navigation PUBLIC
     "${CMAKE_SOURCE_DIR}/src"

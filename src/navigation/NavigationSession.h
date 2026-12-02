@@ -51,7 +51,10 @@ public:
 
     // ── 装配 ────────────────────────────────────────────────────────────────
     // 替换默认规划器（如 3 号 BoostRoutePlanner）。取得所有权并移入桥的后台线程；
-    // 只能调用一次，规划进行中/已发起规划后调用返回 false。
+    // **替换语义**（2026-12-02 修复：原实现与桥的"只接一次"断言冲突，Debug 必崩）：
+    // 旧的默认规划器（引导注入装饰器）被桥断开并回收，折线重载此后返回 0；
+    // 规划进行中/已发起规划后调用返回 false。如需引导注入，调用方把新规划器
+    // 包进 GuidanceRoutePlanner 后传入（装饰器为公共件）。
     bool usePlanner(p1::contracts::RoutePlanner* planner);
 
     // ── 模拟导航 ────────────────────────────────────────────────────────────
@@ -67,6 +70,8 @@ public:
     //   ② GuidanceRoutePlanner 折线注入 → 规划结果回流时由 GuidanceGenerator
     //      生成真实转向引导（替换 stub 的出发/到达两条占位指令）。
     // 默认规划器路径下即得"路线 → 模拟定位 → 状态机 → 真实引导"全链路。
+    // 折线为一次性注入（首次规划回流消费后失效；偏航重算/新开程不再用旧折线
+    // 注入——每条新路线须重新走本重载，2026-12-02 修复）。
     // 折线非法（<2 点/非 WGS84/越界）返回 0。
     std::uint64_t startSimulated(const p1::contracts::RoutePlanRequest& request,
                                  const std::vector<p1::contracts::GeoCoordinate>& routePolyline);
