@@ -28,11 +28,14 @@
 #include "contracts/NavigationController.h"
 #include "navigation/AsyncPlannerBridge.h"
 #include "navigation/FixedTrackLoader.h"
+#include "navigation/GuidanceRoutePlanner.h"
 #include "navigation/MockLocationSource.h"
 #include "navigation/NavigationStateMachine.h"
 #include "navigation/StubRoutePlanner.h"
 
 #include <QPointer>
+
+#include <vector>
 
 namespace p1::navigation {
 
@@ -59,6 +62,14 @@ public:
     // 返回状态机分配的 requestId（0 = start 被拒或轨迹未就绪）。
     std::uint64_t startSimulated(const p1::contracts::RoutePlanRequest& request,
                                  FixedTrack track = {});
+    // 折线重载：路线 WGS84 顶点同时驱动两条链路——
+    //   ① RouteTrackBuilder 等距采样 → 回放轨迹（模拟定位）；
+    //   ② GuidanceRoutePlanner 折线注入 → 规划结果回流时由 GuidanceGenerator
+    //      生成真实转向引导（替换 stub 的出发/到达两条占位指令）。
+    // 默认规划器路径下即得"路线 → 模拟定位 → 状态机 → 真实引导"全链路。
+    // 折线非法（<2 点/非 WGS84/越界）返回 0。
+    std::uint64_t startSimulated(const p1::contracts::RoutePlanRequest& request,
+                                 const std::vector<p1::contracts::GeoCoordinate>& routePolyline);
 
     // ── 导航控制（转发状态机契约方法） ──────────────────────────────────────
     std::uint64_t start(const p1::contracts::RoutePlanRequest& request);
@@ -105,6 +116,8 @@ private:
     NavigationStateMachine controller_;
     AsyncPlannerBridge bridge_;
     MockLocationSource mock_;
+    // 默认规划器为引导注入装饰器（所有权随桥）；折线重载经它注入 GuidanceGenerator。
+    GuidanceRoutePlanner* defaultPlanner_ = nullptr;
     QPointer<p1::contracts::LocationSource> externalSource_;
     LocationMode mode_ = LocationMode::Mock;
 };

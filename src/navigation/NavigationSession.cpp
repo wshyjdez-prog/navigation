@@ -1,6 +1,8 @@
 // 4 号第 3 次作业：导航会话封装实现（见头文件设计说明）。
 #include "navigation/NavigationSession.h"
 
+#include "navigation/RouteTrackBuilder.h"
+
 namespace p1::navigation {
 
 using p1::contracts::LocationSource;
@@ -27,9 +29,11 @@ NavigationSession::NavigationSession(QObject* parent)
       controller_(this),
       bridge_(&controller_, this),
       mock_(this) {
-    // 默认规划器：StubRoutePlanner（确定性桩）；3 号真实规划器经 usePlanner() 替换，
-    // 控制器/桥/会话零改动（契约既定替换点）。
-    bridge_.attachPlanner(new StubRoutePlanner());
+    // 默认规划器：StubRoutePlanner（确定性桩）包在引导注入装饰器里——折线重载
+    // 经装饰器把 GuidanceGenerator 的真实引导写进规划结果；3 号真实规划器经
+    // usePlanner() 替换（如需引导注入，调用方包同一装饰器，装饰器属公共件）。
+    defaultPlanner_ = new GuidanceRoutePlanner(new StubRoutePlanner());
+    bridge_.attachPlanner(defaultPlanner_);
 
     // 默认定位来源：内部 Mock 源。
     controller_.attachLocationSource(&mock_);
@@ -76,6 +80,23 @@ std::uint64_t NavigationSession::startSimulated(const RoutePlanRequest& request,
     if (requestId == 0) return 0;
     mock_.start();
     return requestId;
+}
+
+std::uint64_t NavigationSession::startSimulated(
+    const RoutePlanRequest& request,
+    const std::vector<p1::contracts::GeoCoordinate>& routePolyline) {
+    if (mode_ != LocationMode::Mock) return 0;
+    // ① 折线 → 回放轨迹（非法折线直接拒绝，不静默）。
+    const auto track = RouteTrackBuilder::buildFromPolyline(
+        routePolyline, RouteTrackOptions{}, QStringLiteral("route-sim"));
+    if (!track.has_value()) return 0;
+    // ② 折线 → 引导注入（默认规划器路径；无在途请求时才可设置，与 start 顺序
+    //    天然满足：此时回放未启动、规划未发起）。
+    if (defaultPlanner_ == nullptr) return 0;
+    if (bridge_.inFlightCount() != 0 || controller_.currentRequestId() != 0) return 0;
+    defaultPlanner_->setPolyline(routePolyline);
+    // ③ 走既有 FixedTrack 路径开程。
+    return startSimulated(request, *track);
 }
 
 std::uint64_t NavigationSession::start(const RoutePlanRequest& request) {

@@ -24,12 +24,21 @@ add_library(p1_navigation STATIC
     NavigationSession.h
     NavigationSession.cpp
     RouteTrackBuilder.h
-    RouteTrackBuilder.cpp)
+    RouteTrackBuilder.cpp
+    # 第 3 次作业：转向引导生成（纯函数）+ 引导注入规划装饰器（含 Q_OBJECT）。
+    GuidanceGenerator.h
+    GuidanceGenerator.cpp
+    GuidanceRoutePlanner.h
+    GuidanceRoutePlanner.cpp)
 # 子目录中相对路径 src 会解析为 src/navigation/src，故使用绝对路径。
 target_include_directories(p1_navigation PUBLIC
     "${CMAKE_SOURCE_DIR}/src"
     "${CMAKE_SOURCE_DIR}/include")
 target_link_libraries(p1_navigation PUBLIC Qt6::Core)
+# 转向引导生成（方案 B，DEC-20261202-4-guidance-01）：Boost.Geometry haversine
+# 球面距离原语（BSL-1.0 头文件库；与 1 号 roadmodel 同库同口径，未改源码）。
+find_package(Boost 1.74 REQUIRED)
+target_link_libraries(p1_navigation PRIVATE Boost::headers)
 target_compile_options(p1_navigation PRIVATE
     "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
     "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
@@ -114,6 +123,16 @@ if(BUILD_TESTING)
         "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
     add_test(NAME navigation-route-track COMMAND p1-route-track-tests)
     set_tests_properties(navigation-route-track PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # 转向引导生成测试：分类分档/沿程距离/短段并段/非法输入拒绝/会话全链路
+    # （折线 → 规划回流注入真实引导 → 状态机推进 guidanceUpdated）。
+    qt_add_executable(p1-navigation-guidance-tests tests/GuidanceGeneratorTests.cpp)
+    target_link_libraries(p1-navigation-guidance-tests PRIVATE p1_navigation Qt6::Test)
+    target_compile_options(p1-navigation-guidance-tests PRIVATE
+        "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
+        "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+    add_test(NAME navigation-guidance COMMAND p1-navigation-guidance-tests)
+    set_tests_properties(navigation-guidance PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
 # ── 4 号：3 号真实 A* 规划器对接（P1_NAVIGATION_REAL_PLANNER=ON 时参与构建）──
