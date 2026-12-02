@@ -29,7 +29,7 @@
 | --- | --- | --- |
 | 端到端模拟导航场景墙钟（3 次） | 0.74 / 0.73 / 0.73 s | 9 帧 × 50 ms 回放节流为主；含 1 次后台重算链路（stub 计算延迟为注入值 30 ms，不代表真实规划） |
 | 峰值 RSS（3 次） | 11,300 / 11,348 / 11,364 KB | `/usr/bin/time -v` 口径的 `%M` |
-| CTest | 27/27 通过（160.12 s 全量；navigation-session 5.93 s） | 含状态机 31 例、契约 16 例、会话 6 场景等 |
+| CTest | 29/29 通过（158.41 s 全量；navigation-session 5.93 s、navigation-guidance 0.48 s） | 含状态机 31 例、契约 16 例、会话 6 场景、路线轨迹 6 例、转向引导 11 例等 |
 | 重算触发正确性 | 偏航确认 1 次、RerouteRequested 1 次、RouteUpdated 1 次、到达 1 次 | 3 次运行断言汇总一致 |
 
 限制：Debug 构建（Release 未测）；合成轨迹；偏离量为脚本注入（生产由 3 号 MapMatcher 提供，见 `NAVIT-20261127-1-track-matching-01` 的 FMM 实测 47 s——实时逐帧匹配不可行，偏离量来源待 4/3 号商定）。
@@ -38,7 +38,7 @@
 
 | 项 | 结论 | 依据 |
 | --- | --- | --- |
-| 导航引导状态推进 / 转向提示 | 受阻未测 | Navit `navigation.c` 具备对应能力（route navigation 的 maneuver 生成与状态推进），但本机未安装 Navit，无等价任务计时 |
+| 导航引导状态推进 / 转向提示 | 受阻未测 | 本组转向引导生成已实现（`GuidanceGenerator`，2026-12-02，DEC-20261202-4-guidance-01：Boost.Geometry haversine 原语 + 自写方位角分档，参考 OSRM/Valhalla 公开思路，未复制 GPL 代码）。Navit `navigation.c` 具备对应能力（route navigation 的 maneuver 生成与状态推进），但本机未安装 Navit，无等价任务计时 |
 | 偏航自动重算 | 受阻未测 | Navit 在定位偏离路线时自动重算（route/navigation 子系统）；本机未安装。另注：Navit 无独立的"偏航阈值判定"模块（偏离即重算），本组为阈值+去抖+去重的显式状态机，计时口径不可直接隔离 |
 | 模拟回放（暂停/倍速） | 受阻未测 | Navit vehicle demo（沿路线定速行驶）等价存在；本机未安装 |
 | GeoClue2 定位源 | 不适用 | Navit 0.5.7 vehicle 后端无 geoclue2 插件（file/demo/gpsd/geojson 等），等价任务不存在 |
