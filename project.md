@@ -552,5 +552,15 @@ Navit 对标报告 ID、双方基线、主要差异、限制/未测或不适用�
   - **DesktopId**：默认值经 `defaultGeoClue2DesktopId()` 按环境解析——存在 `/.flatpak-info`（Flatpak 沙箱）为 `cn.p1.Navigation`（与 1 号 flatpak 清单 app-id 一致），原生安装仍为 `p1-navigation`（与已装 `p1-navigation.desktop` / geoclue 授权一致）。
 - 测试：`GeoClue2Tests` 新增 `timestampParsing`（list/缺失/形态不符/空指针 6 组断言）；QDBusArgument 分支为反序列化只读，无法单测凭空构造，由真机联调覆盖（试错记录见 ai_log 对话 30）。
 - 验证：虚拟机全新克隆 main@84beb02 + 修复提交，构建 0 错误 0 警告，全量 CTest **26/26**（含 navigation-geoclue2）。证据：VM `/tmp/m4fix-bld4.log`、`/tmp/m4fix-ct2.log`。
-- 未修复（如实，需协作/排期）：状态机接 `NavigationWorkflow` + UI 导航控制（需 1/5 号）；偏航判定接 3 号 FMM；转向引导生成；DEC 确认原文补录与 ai_log"我的理解"待填。
+- 未修复（如实，需协作/排期）：状态机接 `NavigationWorkflow` + UI 导航控制（需 1/5 号）；偏航判定接 3 号 FMM；~~转向引导生成~~（→ 2026-12-02 已完成，见下节）；DEC 确认原文补录与 ai_log"我的理解"待填。
 - 记录：ai_log 对话 30（含 8 条分析核对结论、PR #18 合入、VM 黑屏修复）；决策无新增。
+
+### 2026-12-02：4 号转向引导生成（开源算法落点，方案 B）
+
+- 负责人：4。状态：**已完成**（`DEC-20261202-4-guidance-01`；组长负责集成与优化，4 号按任务书独立推进份内工作）。
+- 能力：路线折线 → 转向引导指令串。`GuidanceGenerator` 纯函数按相邻段方位角变化分档映射契约 `GuidanceKind`（<10° 直行不提示 / 10–20° 继续直行 / 20–45° 微转 / 45–120° 转向 / 120–160° 急转 / ≥160° 掉头，阈值可注入）；段长 Boost.Geometry haversine（R=6371008.8，与 1 号 roadmodel 同库同口径）；短段并段守卫、非法输入拒绝。`GuidanceRoutePlanner` 装饰器可包装任意 `RoutePlanner`（含 3 号未来真实规划器），规划回流时注入真实引导替换 stub"出发/到达"占位（QMutex 保护折线）；`NavigationSession::startSimulated(request, 折线)` 重载一条 WGS84 折线同时驱动回放轨迹与真实引导。
+- 测试：新增 `navigation-guidance` 11 例（分档/镜像/沿程距离手算交叉验证 haversine/短段并段/阈值注入/确定性/非法拒绝/会话全链路）。
+- 验证：虚拟机统一构建 0 错误、4 号零警告（3 条既有警告为 2 号/5 号模块）；全量 CTest **29/29**（新增 11 例 477 ms，原 28 项无回归）。
+- 开源与许可边界：Boost.Geometry BSL-1.0（未改源码）；分档思路参考 OSRM（BSD-2）/Valhalla（MIT）公开口径，未复制代码；GPL-2 的 Navit 仅参考思路不复制代码。偏离量归 3 号给出（契约第 6.1/第 8 节），4 号不自算。
+- 已知边界：环岛与靠左/靠右车道提示需路网属性输入，折线输入不适用；路线折线由 1 号集成时喂入（接口已备）。
+- 记录：ai_log 对话 31；决策 `DEC-20261202-4-guidance-01`。

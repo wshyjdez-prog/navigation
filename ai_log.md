@@ -1694,3 +1694,38 @@ AI回答（要点）：
 > - 测试试错记录（如实）：单测曾试图手工 `beginStructure()` 构造 (tt) 结构体验证 QDBusArgument 分支——该对象是 write-only，读取告警"read from a write-only object"且恒返回 0；可读 QDBusArgument 只能来自真实 D-Bus 报文，故该分支改由真机联调/运行时覆盖，单测保留 QVariantList 形态与失败分支（`timestampParsing` 6 组断言全过）。另修正两处编译问题：`QDBusArgument::operator>>` 需 `quint64`（`unsigned long long`）精确匹配，`std::uint64_t`（`unsigned long`）不行；Qt6 无 `quulong` 类型，用 `qulonglong`。
 >
 > 已知缺口（如实）：GeoClue2 真实取位路径仍需第 4 次真机联调（QDBusArgument 反序列化分支、Active 状态与真实样本字段均属此范围）；状态机接入 NavigationWorkflow 与 UI 导航控制需 1/5 号协作；偏航判定接 3 号 FMM 匹配待排期。分支已于 2026-12-02 推送 fork 并开 PR #19（见场景 ⑤）。
+
+### 对话 31：开源算法适用性梳理与转向引导生成（方案 B）
+
+对话编号：31（4 号；记录 ID：`20261202-member4-guidance-01`）
+
+日期：2026-12-02（Asia/Shanghai）。
+
+场景：组长负责集成与优化，4 号按任务书要求独立完成份内工作（不做跨组员协作改动）。①逐模块梳理开源算法适用性并给出候选组；②确认 4 号范围内唯一可落地的开源算法缺口是转向引导生成（此前为"出发/到达"占位 stub）；③组员 4 选定"仅本次忽略多方案对比 + 方案 B"（Boost.Geometry 原语 + 自写分类，见 `DEC-20261202-4-guidance-01`）；④实现、虚拟机全量验证后推送分支开 PR 并合入 main。
+
+工具：WorkBuddy 桌面应用（Agent 模式）；Windows 侧 git / REST API；SSH 驱动虚拟机（Ubuntu 24.04 / Qt 6.4.2）内 CMake、Ninja、CTest。
+
+提示词（关键请求原文）：
+
+```text
+往下推进
+```
+
+AI回答（要点）：
+
+> 开源算法适用性结论（4 号视角）：路网建模（1 号，Boost.Graph CSR + Boost.Geometry R*-tree）与地图匹配（3 号，FMM）已有开源落点；4 号模块中状态机/偏航去抖为业务逻辑无现成开源可替换，GeoClue2 已是开源 D-Bus 定位服务，路由搜索与性能基准第 2 次作业已用 Boost 图算法——**唯一缺口即转向引导生成**。
+>
+> 交付（提交 `43be84d`，分支 `codex/member-4/assignment3-guidance`，基于 main@1249d25）：
+>
+> - `GuidanceGenerator`（纯函数）：相邻段方位角变化 Δ 分档映射契约 `GuidanceKind`（<10° 直行不提示 / 10–20° 继续直行 / 20–45° 微转 / 45–120° 转向 / 120–160° 急转 / ≥160° 掉头，阈值结构可注入）；段长 Boost.Geometry haversine（R=6371008.8，与 1 号 roadmodel 同库同口径，BSL-1.0 未改源码）；短段并段守卫、非法输入拒绝；分档思路参考 OSRM（BSD-2）/Valhalla（MIT）公开口径，未复制代码。
+> - `GuidanceRoutePlanner`（`RoutePlanner` 装饰器，QMutex 保护折线）：可包装任意规划器（含未来 3 号真实规划器），规划结果回流时注入真实引导替换 stub"出发/到达"占位。
+> - `NavigationSession::startSimulated(request, 折线)` 重载：一条 WGS84 折线同时驱动回放轨迹与真实引导，默认路径即"路线 → 模拟定位 → 状态机 → 真实引导"全链路。
+> - 测试 `navigation-guidance` 11 例：分档/镜像/沿程距离手算交叉验证 haversine/短段并段/阈值注入/确定性/非法拒绝/会话全链路。
+>
+> 我的理解：待用户自己填写。
+>
+> 是否采用，以及原因：方案 B——与 1 号 roadmodel 同库同口径避免距离漂移，几何原语复用成熟实现；候选对比与"忽略"记法见 `DEC-20261202-4-guidance-01`。
+>
+> 验证（2026-12-02，虚拟机 `~/navigation-m4gd` 统一构建）：configure/build 0 错误，4 号代码零警告（3 条既有警告均为 2 号 MapAreas ×2、5 号 MapScene ×1）；全量 CTest **29/29**（新增 navigation-guidance 11 例 477 ms，原 28 项无回归）。库引入 Boost::headers（find_package Boost 1.74 REQUIRED，VM 自带 1.74）。
+>
+> 已知缺口（如实）：环岛与靠左/靠右车道提示需路网属性输入，折线输入不适用；路线折线由 1 号集成时喂入（`startSimulated` 重载已备接口）；偏离量归 3 号给出（契约第 6.1/第 8 节），4 号不自算，此前"方案 B 自算偏离量"的提案已按契约撤回，改为需求方口径（3 号在 MapMatchResult 补两字段，由组长集成协调）。
