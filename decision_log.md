@@ -22,6 +22,7 @@
 | `DEC-20261101-4-planner-bridge-interface-01` | 规划计算对接接口 / 4（AGENTS 第 3 节跨组接口选择） | 已确认（方案 B） | 不适用（接口选择，非算法试验） | 方案 B：沿用 `include/contracts/NavigationController.h` 既有 `RoutePlanner`/`MapMatcher` 抽象接口为对接缝，4 号交付 `AsyncPlannerBridge` + `StubRoutePlanner`；3 号真实 A*/HMM 实现该接口即插即换 | project.md 第二次作业 4 号行；ai_log 对话 13 |
 | `DEC-20261101-4-async-model-01` | 规划对接异步执行模型 / 4 | 本次忽略（单方案，未做 2–3 种试验对比） | QThread+Worker / QtConcurrent / 忽略 三选项展示 | QThread+Worker（`AsyncPlannerBridge` 内部 QThread，functor 队列投递 + QueuedConnection 回流）；契约注释 ① 预设该模式 | project.md 第二次作业 4 号行；ai_log 对话 13；Navit：NAVIT-20261101-4-planner-bridge-01 |
 | `DEC-20261126-4-state-machine-01` | 导航状态机与第 3 次补定阈值 / 4 | 已确认（转换表照编码；阈值三选一） | 到达 10/25/50 m、丢失 10/30/60 s、回归：仅重算 vs 对称判定 | 五态状态机照契约第⑤节实现；补定到达 25 m、定位丢失 30 s 中止、精度 >50 m 不参与判定、回归对称判定（≤15 m 持续 ≥3 s）；偏航/重算沿用候选 2 | project.md 第 3 次作业 4 号行；ai_log 对话 29 |
+| `DEC-20261202-4-route-bench-01` | 开源路由算法性能基准（Boost 同图对比）/ 4 | 已完成（11-23 完成未推送，12-02 入库补录） | 不适用（基准测量，非算法选型——5 算法全部保留为对比对象） | `p1_algorithms_route_bench`：3 号 findRoute 端到端 vs Boost Dijkstra(早停)/A*(h=0)/A*(欧氏)/Bellman-Ford，确定性合成网格，最短距离交叉验证 | project.md 进度表 4 号行；ai_log 对话 33；docs/benchmarks/route-algorithm-bench/ |
 | `DEC-20261101-5-renderer-01` | LinuxRenderer 渲染路径 / 5 | 本次取消界面比较 | 已撤回 A+B 试验入口 | 正式页面固定使用 A 缓存底图；B 仅保留为开发期正确性对照 | project.md 2026-11-01 记录；ai_log 对话 13；NAVIT-20261101-5-renderer-01 |
 | 暂无（其他） | — | 尚未开展 | — | — | — |
 | `DEC-20261111-1-area-labels-01` | 地图面名称标注（分级瓦片）/ 1 | 已完成（Navit 渲染对标受阻待补） | A 瓦片内烘焙（严格避让）、B 帧级屏幕叠加（贪心避让） | A 瓦片内烘焙；B 已清理 | project.md 2026-11-11 面名称记录；ai_log 对话 19；NAVIT-20261111-1-area-labels-01 |
@@ -737,3 +738,12 @@ Windows Qt 6.12 Release 预检中 A 相对 B 的中位耗时低约 3.0%，P95 �
 - 决策：**G6 未提供接口，第 3 次采用方案 B（本组实现）**——导航状态机、偏航去抖/重算、模拟回放、GeoClue2 适配、转向引导生成均由本组自研（开源组件按各自 DEC：Boost.Geometry、GeoClue2 等）；**第 4 次与 G6 真实联调并产出联调报告**（任务书硬性要求，开源代替不免除；报告记录双方版本、环境、样例、预期/实际、缺陷与复测结论）。
 - 确认原文（组员 4，2026-12-02 指示补录）："X06 第三次的'方案 B'在 `decision_log` 和 project.md 的 X06 行里都没有记录。这两项原来在我上次给的补丁里，你没有用那个补丁，所以都没进 main。"
 - 记录：ai_log 对话 32；project.md 分工表 X06 行同步。
+
+### DEC-20261202-4-route-bench-01：开源路由算法性能基准（Boost 同图对比，第二次作业遗留补录入库）
+
+- 负责人/日期：4 / 首次完成 2026-11-23，入库补录 2026-12-02（分支 `codex/member-4/assignment2-bench` 当时完成但未推送，第三方核对发现代码与结论均不在仓库，PR #26 补齐）。
+- 背景：第二次作业要求算法性能对比。本基准不比较选型（5 种算法全部保留为对比对象），而是量化"同一功能的开源最短路径算法"在相同图上的耗时差异，并给 3 号 `findRoute` 端到端开销定位（校验/转换 vs 纯搜索）。
+- 实现：`src/algorithms/benchmark/RouteAlgorithmBench.cpp`（339 行，目标 `p1_algorithms_route_bench`，随 `P1_ALGORITHMS_BUILD_ASTAR` 开关构建）。算法全部来自 Boost.Graph（本程序不自实现路由）；图为确定性合成网格（std::mt19937 固定种子，边 cost=length 使欧氏启发可采纳）；三种规模 1024/4900/19600 节点 × 10 对随机起终点；所有算法最短距离交叉验证，不一致退出码 2。
+- 实测（2026-12-02，统一 VM，Debug 构建，`docs/benchmarks/route-algorithm-bench/run-20261202.json`）：搜索阶段 A*(欧氏) ≈ A*(h=0) ≈ Dijkstra(早停) 同量级；Bellman-Ford 慢 1–2 个数量级（19600 节点超时保护仅 1 次）；3 号 findRoute 端到端平均约为纯搜索 4–5 倍（1024 节点 15.4 ms vs ~4 ms）——开销主要在图校验+坐标转换。
+- 限制（如实）：Debug 构建（Release 未测）；合成网格路网非真实 OSM；10 次/规模样本分位数稳定性有限。
+- 记录：ai_log 对话 33；project.md 进度表 4 号行引用。

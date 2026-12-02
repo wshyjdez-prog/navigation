@@ -36,6 +36,7 @@
 | 30 | 4 | WorkBuddy 桌面应用 | GLM-5.3-Flash | Agent 模式对话、第三方分析逐条源码核对、git 凭据/REST API 开 PR 并合并、VirtualBox GUI/SSH 驱动虚拟机（GDM 自动登录、抓屏）与构建/CTest | 第三次作业 PR #18 合入 main；核对第三方分析 8 条；虚拟机图形会话黑屏修复；GeoClue2 三处解析缺陷修复 |
 | 31 | 4 | WorkBuddy 桌面应用 | GLM-5.3 | Agent 模式对话、开源算法适用性梳理、代码与测试实现、git/REST API 开 PR 并合并、SSH 驱动虚拟机构建/CTest | 转向引导生成（GuidanceGenerator/GuidanceRoutePlanner/折线重载，DEC-20261202-4-guidance-01）；PR #22 合入 main |
 | 32 | 4 | WorkBuddy 桌面应用 | GLM-5.3 | Agent 模式对话、第三方分析逐条源码核对、代码修复与测试、SSH 驱动虚拟机构建/CTest | 第三方核对四项修复（usePlanner 替换语义/短段真并段/折线一次性注入/轨迹弧长与帧字段）；记录补录（阈值确认原文、X06 DEC、我的理解格式） |
+| 33 | 4 | WorkBuddy 桌面应用 | GLM-5.3 | Agent 模式对话、第三方分析核对、VM 复测与基准运行、git/REST API 开 PR 并合并 | 三项修复：进度表 12-02 更新、Navit 报告原始数据落盘与基线自洽（d1e4f80 复测）、route-bench 分支入库（PR #26，DEC-20261202-4-route-bench-01） |
 
 ## 1. AI使用详情
 
@@ -1769,3 +1770,35 @@ AI回答（要点）：
 > 验证（2026-12-02，虚拟机 `~/navigation-m4gd`，分支 `fixes` = 本提交）：构建 0 错误、4 号零警告；全量 CTest 首跑 28/29——唯一失败为 1 号 voice-adapter（冷启动抖动，单独复跑 48.11 s 通过，既有现象非回归），导航相关（state/contracts/session/route-track/guidance/integration/geoclue2 及全部 demo）通过。
 >
 > 已知缺口（如实）：会话接入应用归 1/5 号（`src/app`/`src/ui` 零引用，待联调）；偏离距离来源归 3 号（`MapMatchResult` 两字段，待联调）；真实 A* 接入（`usePlanner` 路径已修复，待 3 号规划器就绪后集成验证）。
+
+### 对话 33：核对三问题修复——进度表更新、Navit 报告原始数据与基线自洽、基准分支入库
+
+对话编号：33（4 号；记录 ID：`20261202-member4-records-02`）
+
+日期：2026-12-02（Asia/Shanghai）。
+
+场景：用户提供第三方核对三项：①project.md 进度表 4 号行停在 12-01（规则要求模块验收后同一次提交更新进度表）；②两份 Navit 报告无原始数据附件，且第 3 次报告基线写 `3ea8cf7` 与结果表 29/29 对不上；③第 2 次性能基准分支 `assignment2-bench` 从未推送（基准代码与结论均不在仓库）。逐项核实全部属实后修复。
+
+工具：WorkBuddy 桌面应用（Agent 模式）；Windows 侧 git / REST API；SSH 驱动虚拟机（Ubuntu 24.04.4 / Qt 6.4.2）内 CMake、Ninja、CTest、基准运行。
+
+提示词（关键请求原文）：
+
+```text
+核对是否属实：project.md 进度表里 4 号那一行没有更新……两份 Navit 报告只有正文，没有附带原始数据和执行命令……第 2 次的性能基准分支还没有推送：assignment2-bench（5c4d5f8）还在本地，说明报告里引用的基准代码在仓库里找不到。
+```
+
+AI回答（要点）：
+
+> 核对结论：三项属实（细节修正：分支实际尖端 `e0c2626`，`5c4d5f8` 为同内容悬空提交；且 main 中无任何记录引用基准代码，比所述更缺）。
+>
+> 修复（PR #26 + 记录提交）：
+>
+> - **PR #26**：`assignment2-bench`（`e0c2626`，`p1_algorithms_route_bench`：3 号 findRoute 端到端 vs Boost Dijkstra(早停)/A*(h=0)/A*(欧氏)/Bellman-Ford 同图对比，确定性合成网格，最短距离交叉验证）推送合入 main（`32ad7ce`）。VM 实测（Debug）：搜索阶段 A*(欧氏)≈A*(h=0)≈Dijkstra 同量级，Bellman-Ford 慢 1–2 个数量级；3 号 findRoute 端到端约为纯搜索 4–5 倍（校验/转换开销为主）。数据入 `docs/benchmarks/route-algorithm-bench/`（`run-20261202.json`、环境、sha256），决策入 `DEC-20261202-4-route-bench-01`。
+> - **Navit 报告**：`NAVIT-20261202-4-navigation-engine-01` 在 main `d1e4f80` 复测（全新构建目录 build-nav，构建 0 错误、4 号零警告；全量 CTest **29/29** 288.59 s；demo 3 次墙钟 0.72/0.72/0.73 s、RSS 11,316/11,332/11,348 KB），基线与结果统一到 `d1e4f80` 并附修订说明；原始数据落 `docs/benchmarks/navit/NAVIT-20261202-4-navigation-engine-01/`（environment/run×3/ctest/sha256）。受阻报告 `NAVIT-20261101-4-planner-bridge-01` 补复现命令与"当时日志未留存，如实登记不回填"说明。
+> - **project.md**：进度表 4 号行补 12-02 交付摘要（PR #19–#26、全量 CTest 29 项、缺口更新）。
+>
+> 我的理解：待用户自己填写。
+
+是否采用，以及原因：三项均针对已核实的记录/证据缺口；测量为当前 main 重新实测（非回填旧数），报告修订注明口径变化。
+
+> 验证（2026-12-02，虚拟机 `~/navigation-m4gd`）：build-nav 全新构建 0 错误、4 号零警告（3 条既有警告为 2 号 ×2、5 号 ×1）；全量 CTest 29/29（288.59 s，voice-adapter 50.87 s 本次通过）；基准 `p1_algorithms_route_bench` 运行退出码 0、`cost_cross_verified: true`。

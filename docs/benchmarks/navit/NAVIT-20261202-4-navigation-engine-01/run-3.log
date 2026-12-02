@@ -1,0 +1,25 @@
+== 1. start → 后台规划 → Navigating ==
+  [ 1] NavigationStarted  status=Planning  paused=0 req=1 reason=ok
+  [ 2] RoutePlanningStarted status=Planning  paused=0 req=1 reason=ok
+  [ 3] RoutePlanApplied   status=Navigating paused=0 req=1 reason=ok
+  route=stub-route-1 total=140.15m
+== 2. 回放轨迹：沿路线行驶 → 偏航确认 → 自动重算 → 回归 → 到达 ==
+  [ 4] OffRouteDetected   status=OffRoute  paused=0 req=0 reason=偏离路线超过 15 米持续 3 秒
+  [ 5] RerouteRequested   status=OffRoute  paused=0 req=2 reason=ok
+  [ 6] RouteUpdated       status=Navigating paused=0 req=2 reason=重算结果采纳，视为已回归
+  [ 7] Arrived            status=Arrived   paused=0 req=0 reason=ok
+  reroute=stub-route-2 total=102.38m
+== 4. stop → Idle 且零回调 ==
+  [ 8] NavigationStopped  status=Idle      paused=0 req=0 reason=ok
+
+== 断言汇总 ==
+  全程无导航错误（errors==0）     OK
+  偏航确认 1 次（OffRouteDetected） OK
+  自动重算 1 次（RerouteRequested） OK
+  重算采纳 1 次（RouteUpdated）     OK
+  到达 1 次（Arrived）                OK
+  导航会话 id == 1                     OK
+  终点态 Arrived 后 stop 回 Idle      OK
+
+演示完成：事件 8 条，全程主线程无阻塞（后台规划 30ms 延迟）。
+0.73 s / 11348 KB
