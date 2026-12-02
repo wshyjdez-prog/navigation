@@ -712,3 +712,17 @@ Windows Qt 6.12 Release 预检中 A 相对 B 的中位耗时低约 3.0%，P95 �
   5. 暂停语义：paused=true 时不推进引导/偏航/回归计时（冻结），仅更新位置（契约 Navigating 行）。
 - 已知缺口（如实记录）：GeoClue2 真实取位路径（Active+位置样本）在无 GPS 的 CI/VM 不可达，仅验证 Unavailable/PermissionDenied 失败路径，真实定位属第 4 次真机联调；语音桥接（1 号 VoiceNavigationBridge）尚未接入本状态机实测，接入口径见 `docs/voice-adapter.md`。
 - 验证：虚拟机全新构建 0 错误、根 CTest 全绿（含新增 navigation-state 30 例、navigation-state-demo、navigation-geoclue2）；结果与复现命令见 ai_log 对话 29。
+
+### DEC-20261202-4-guidance-01：转向引导生成的开源算法落点（Boost.Geometry + 自写分类）
+
+- 负责人/日期：4 / 2026-12-02，第 3 次作业（任务书"开源算法适用性"项）。
+- 背景：逐模块梳理开源算法适用性：路网建模（1 号，Boost.Graph CSR + Boost.Geometry R*-tree，`DEC-20261126-1-*`）与地图匹配（3 号，FMM）已有开源落点；4 号范围内唯一未落地的是模拟导航的转向引导生成（此前为"出发/到达"占位 stub）。组员 4 选择"仅本次忽略多方案对比 + 方案 B"（AGENTS §7.1"忽略"记法）。
+- 候选与选择：
+  1. A 自写全部分类（含 haversine 与球面方位角公式）——无外部依赖，但重复造几何原语，且与 1 号 roadmodel 的距离口径易漂移；
+  2. B Boost.Geometry 原语 + 自写分类（**入选**）——与 1 号 roadmodel 同库同口径（haversine R=6371008.8，IUGG），BSL-1.0 仅头文件引用未改源码；
+  3. C OSRM guidance 移植——BSD-2-Clause 许可可复制，但 guidance 模块与路网属性（车道/路名/环岛）深度耦合，无 tag 输入时移植收益低；
+  4. D Valhalla guidance 移植——MIT 许可可复制，同样依赖 turn-lanes 等路网建模，移植重。
+  A/B 仅差几何原语两函数，对比增益低；C/D 与路网模型耦合，当前折线输入下不适用。GPL-2 Navit 不复制代码，仅参考分档思路；分档阈值口径参考 OSRM/Valhalla 公开实现（未复制代码）。
+- 实现：`src/navigation/GuidanceGenerator.{h,cpp}`（纯函数：相邻段方位角变化 Δ 分档映射契约 `GuidanceKind`——<10° 直行不提示 / 10–20° 继续直行 / 20–45° 微转 / 45–120° 转向 / 120–160° 急转 / ≥160° 掉头，阈值结构可注入；段长 Boost.Geometry haversine；短段并段守卫；非法输入拒绝）；`src/navigation/GuidanceRoutePlanner.{h,cpp}`（`RoutePlanner` 装饰器，QMutex 保护折线，规划结果回流时注入真实引导替换 stub 占位，可包装任意规划器含未来 3 号真实规划器）；`NavigationSession::startSimulated(request, 折线)` 重载（一条 WGS84 折线同时驱动回放轨迹与真实引导全链路，默认规划器 `GuidanceRoutePlanner(new StubRoutePlanner())`）。
+- 验证：虚拟机统一构建 0 错误、4 号零警告（3 条既有警告为 2 号/5 号模块）；全量 CTest **29/29**（新增 `navigation-guidance` 11 例 477 ms，原 28 项无回归）；沿程距离以手算值交叉验证 haversine。
+- 已知边界（如实）：环岛与靠左/靠右车道提示需路网属性输入，折线输入不适用；路线折线由 1 号集成时喂入（`startSimulated` 重载已备接口）；偏离量归 3 号给出（契约第 6.1/第 8 节），4 号不自算。
