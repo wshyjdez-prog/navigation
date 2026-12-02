@@ -14,6 +14,9 @@ add_library(p1_navigation STATIC
     # 1 号：模拟 GPS 漂移（Gauss-Markov + 抖动 + 多路径跳点，Boost.Geometry Vincenty 偏移）。
     GpsDriftModel.cpp
     GpsDriftModel.h
+    # 1 号：由真值推送、带漂移的模拟 GPS 位置源（contracts::LocationSource，SourceKind::Mock）。
+    SimulatedGpsLocationSource.cpp
+    SimulatedGpsLocationSource.h
     AsyncPlannerBridge.cpp
     StubRoutePlanner.cpp
     NavigationStateMachine.cpp

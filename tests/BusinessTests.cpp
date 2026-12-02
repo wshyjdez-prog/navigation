@@ -179,7 +179,9 @@ private slots:
         flow.plan({114.30005,30.59},{114.3010,30.5910});QTRY_COMPARE_WITH_TIMEOUT(done.count(),4,10000);QVERIFY2(done.last()[1].toBool(),qPrintable(flow.status()));
         QCOMPARE(flow.state().route.front(),QPointF(114.3000,30.5900));
     }
-    // 1 号：地图“导航”按钮 → 规划并开始模拟导航；导航中出现 GPS 模拟点；拖动当前位置图标沿路线行进。
+    // 1 号：地图“导航”按钮 → 规划并开始模拟导航（真值 → 模拟 GPS → 连续 FMM 导航）；
+    // 拖动可把真实位置移到任意处（离开道路模拟偏航），松开时离路线 ≤ 20 m 回到路线行驶。
+    // 本用例不依赖 FMM 是否安装；真实 FMM 匹配/重算/到达见 LiveNavigationTests::simulatedDriveMatchesReroutesAndArrives。
     void mapNavigateGpsAndDrag(){
         ui::Theme theme;theme.apply(*qApp);app::MainWindow window(theme,nullptr,dir_->filePath("cache"));window.resize(1200,800);window.show();window.setCurrentPage("map");
         auto* flow=window.findChild<app::NavigationWorkflow*>();QSignalSpy done(flow,&app::NavigationWorkflow::completed);
@@ -190,45 +192,60 @@ private slots:
         QVERIFY(!navigate->isVisible());
         flow->setEndpoint(true,{114.305,30.593});QVERIFY(!navigate->isVisible());
         flow->setEndpoint(false,{114.307,30.593});QTRY_VERIFY(navigate->isVisible());QVERIFY(flow->state().route.isEmpty());
-        // No route yet: the button plans first, then starts the simulated navigation.
-        QTest::mouseClick(navigate,Qt::LeftButton);QTRY_COMPARE_WITH_TIMEOUT(done.count(),2,10000);QVERIFY2(done.last()[1].toBool(),qPrintable(flow->status()));
+        // No route yet: the button plans first, then starts the simulated drive and the continuous navigation.
+        QTest::mouseClick(navigate,Qt::LeftButton);QTRY_VERIFY_WITH_TIMEOUT(done.count()>=2,10000);QVERIFY2(done[1][1].toBool(),qPrintable(flow->status()));
         QTRY_VERIFY_WITH_TIMEOUT(canvas->property("navigationActive").toBool(),5000);QVERIFY(!navigate->isVisible());
+        QVERIFY(flow->liveNavigation().active);
         QCOMPARE(map->findChild<QLabel*>("navigationSource")->text(),QString("模拟导航"));
         QVERIFY(canvas->property("gpsFixCount").toInt()>=1);
         QTRY_VERIFY_WITH_TIMEOUT(canvas->property("gpsFixCount").toInt()>=3,6000);
-        // Fixes stay around the simulated vehicle (default open-road drift, tens of metres at most).
-        const QPointF vehicle(canvas->property("navigationLongitude").toDouble(),canvas->property("navigationLatitude").toDouble());
-        const QPointF fix(canvas->property("gpsLatestLongitude").toDouble(),canvas->property("gpsLatestLatitude").toDouble());
-        QVERIFY(QLineF(ui::mapProject(vehicle),ui::mapProject(fix)).length()<120);
-        QVERIFY(canvas->property("gpsLatestErrorM").toDouble()>0&&canvas->property("gpsLatestAccuracyM").toDouble()>0);
-        // Pause, then drag the marker to the end of the route.
+        auto geo=[&](const char* lon,const char* lat){return QPointF(canvas->property(lon).toDouble(),canvas->property(lat).toDouble());};
+        auto metres=[](QPointF a,QPointF b){return QLineF(ui::mapProject(a),ui::mapProject(b)).length()*std::cos(a.y()*M_PI/180);};
+        // Fixes are generated around the simulated true position, which drives along the route.
+        QVERIFY(canvas->property("truthOnRoute").toBool());
+        QVERIFY(std::abs(canvas->property("truthLatitude").toDouble()-30.593)<1e-6);
+        QVERIFY(metres(geo("truthLongitude","truthLatitude"),geo("gpsLatestLongitude","gpsLatestLatitude"))<100);
+        const double startLon=canvas->property("truthLongitude").toDouble();
+        QTRY_VERIFY_WITH_TIMEOUT(canvas->property("truthLongitude").toDouble()>startLon,3000);
+        // Pause: the vehicle stops, GPS keeps reporting (static drift).
         auto* pause=map->findChild<QPushButton*>("navigationPause");QTest::mouseClick(pause,Qt::LeftButton);QVERIFY(canvas->property("navigationPaused").toBool());
-        QTest::qWait(300);
-        const double before=canvas->property("navigationTravelledM").toDouble();
+        QTest::qWait(150);
+        const double stoppedLon=canvas->property("truthLongitude").toDouble();const auto published=canvas->property("gpsPublished").toULongLong();
+        QTRY_VERIFY_WITH_TIMEOUT(canvas->property("gpsPublished").toULongLong()>published,3000);
+        QCOMPARE(canvas->property("truthLongitude").toDouble(),stoppedLon);
+        // Drag the vehicle off the road, 55 m north of the route: it goes exactly where the mouse is.
+        QTest::qWait(100);
         QVERIFY(canvas->property("dragHandleVisible").toBool());
         const QPoint handle(qRound(canvas->property("dragHandleX").toDouble()),qRound(canvas->property("dragHandleY").toDouble()));
         const auto centre=canvas->property("centerLongitude").toDouble();
         QTest::mousePress(canvas,Qt::LeftButton,Qt::NoModifier,handle);QVERIFY(canvas->property("markerDragging").toBool());
-        const auto middle=mapPixel(canvas,*flow->state().network,{114.306,30.5932});
-        QTest::mouseMove(canvas,middle);
-        QTRY_VERIFY(std::abs(canvas->property("navigationTravelledM").toDouble()-95)<12);
-        const auto past=mapPixel(canvas,*flow->state().network,{114.3075,30.593});
-        QTest::mouseMove(canvas,past);QTest::mouseRelease(canvas,Qt::LeftButton,Qt::NoModifier,past);
+        const QPointF offRoad(114.306,30.5935);const auto off=mapPixel(canvas,*flow->state().network,offRoad);
+        QTest::mouseMove(canvas,off);
+        QTRY_VERIFY(metres(geo("truthLongitude","truthLatitude"),offRoad)<3);
+        QVERIFY(!canvas->property("truthOnRoute").toBool());
+        // While dragging, fixes are produced around the dragged position.
+        const auto before=canvas->property("gpsPublished").toULongLong();
+        QTRY_VERIFY_WITH_TIMEOUT(canvas->property("gpsPublished").toULongLong()>before,3000);
+        QVERIFY(metres(geo("gpsLatestLongitude","gpsLatestLatitude"),offRoad)<100);
+        QTest::mouseRelease(canvas,Qt::LeftButton,Qt::NoModifier,off);
         QVERIFY(!canvas->property("markerDragging").toBool());
-        QVERIFY(canvas->property("navigationTravelledM").toDouble()>before);
-        QVERIFY(canvas->property("navigationArrived").toBool());QCOMPARE(canvas->property("navigationRemainingDistanceM").toDouble(),0.0);
         QCOMPARE(canvas->property("centerLongitude").toDouble(),centre); // the drag did not pan the map
-        // Dragging back from the destination resumes the navigation, paused.
-        const QPoint end(qRound(canvas->property("dragHandleX").toDouble()),qRound(canvas->property("dragHandleY").toDouble()));
-        QTest::mousePress(canvas,Qt::LeftButton,Qt::NoModifier,end);
-        const auto back=mapPixel(canvas,*flow->state().network,{114.3055,30.593});
-        QTest::mouseMove(canvas,back);QTest::mouseRelease(canvas,Qt::LeftButton,Qt::NoModifier,back);
-        QVERIFY(!canvas->property("navigationArrived").toBool());QVERIFY(canvas->property("navigationPaused").toBool());
-        QVERIFY(canvas->property("navigationTravelledM").toDouble()<70);
+        // Released 55 m from the route without a re-plan: the vehicle waits off the road.
+        QVERIFY(!canvas->property("truthOnRoute").toBool());
+        QVERIFY(metres(geo("truthLongitude","truthLatitude"),offRoad)<3);
         const auto captures=qEnvironmentVariable("P1_BUSINESS_CAPTURE_DIR");
+        if(!captures.isEmpty()){QTest::qWait(3000);QVERIFY(QDir().mkpath(captures));QVERIFY(window.grab().save(QDir(captures).filePath("map-navigation-offroute.png")));}
+        // Drag it back next to the road (8 m): on release it rejoins the route.
+        // The true-position ring is a drag handle too (as is the matched vehicle icon, when FMM runs).
+        QTest::mousePress(canvas,Qt::LeftButton,Qt::NoModifier,mapPixel(canvas,*flow->state().network,geo("truthLongitude","truthLatitude")));
+        QVERIFY(canvas->property("markerDragging").toBool());
+        const auto near=mapPixel(canvas,*flow->state().network,{114.3062,30.59307});
+        QTest::mouseMove(canvas,near);QTest::mouseRelease(canvas,Qt::LeftButton,Qt::NoModifier,near);
+        QVERIFY(canvas->property("truthOnRoute").toBool());QVERIFY(std::abs(canvas->property("truthLatitude").toDouble()-30.593)<1e-6);
         if(!captures.isEmpty()){QTest::qWait(1500);QVERIFY(QDir().mkpath(captures));QVERIFY(window.grab().save(QDir(captures).filePath("map-navigation-gps.png")));}
         QTest::mouseClick(map->findChild<QPushButton*>("navigationStop"),Qt::LeftButton);
         QVERIFY(!canvas->property("navigationActive").toBool());QCOMPARE(canvas->property("gpsFixCount").toInt(),0);
+        QVERIFY(!flow->liveNavigation().active);
         QVERIFY(!canvas->property("dragHandleVisible").toBool());QTRY_VERIFY(navigate->isVisible());
     }
     void routeModeMenu(){

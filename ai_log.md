@@ -39,6 +39,7 @@
 | 33 | 2 | DeepSeek Harness（Web GUI） | deepseek-flash；应用版本未记录 | 桌面对话、本机代码编辑、Windows Qt 6.11/MinGW 预检构建与 CTest、`cmake --install` 分发验证 | 第三次作业 StorageAdapter：SQLite 用户数据、离线包格式/安装/校验/随应用分发、CLI 与 Qt Test |
 | 34 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 桌面对话、本机代码编辑、本机 Ubuntu 24.04.5 构建/CTest/基准（含真实 FMM） | 第三次作业对外接口相关手写算法开源化：偏航几何 Boost.Geometry R*-tree、导航状态机 Boost.MSM、GeoProjector Boost.Geometry srs、离线包安装 libarchive |
 | 35 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 桌面对话、本机代码编辑、本机 Ubuntu 24.04.5 构建/CTest/基准 | 地图“导航”按钮、GPS 漂移模拟点（Gauss-Markov + 多路径）与拖动当前位置图标沿路线行进 |
+| 36 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 桌面对话、本机代码编辑、本机 Ubuntu 24.04.5 构建/CTest、真实 FMM 全链路测试 | 模拟导航改为“真值 → 模拟 GPS → 连续 FMM 匹配 → 偏航重算”，拖动真实位置可离开道路 |
 
 ## 1. AI使用详情
 
@@ -1867,3 +1868,31 @@ AI回答：
 是否采用，以及原因：已实现并提交到分支 `codex/member-1/assignment3-open-source`（未推送）；采用原因待用户自己填写。
 
 对本组的实际价值：桌面环境下可演示接近真实的定位表现（慢漂移、抖动、跳点、静止漂移），并可手动拖动车辆检查剩余距离、转向提示与到达逻辑；漂移模型 `GpsDriftModel` 放在 `src/navigation/`，4 号可复用生成带噪轨迹。验证：`navigation-simulation` 11/11、新 UI 用例 `mapNavigateGpsAndDrag` 通过、根 CTest 29/29，构建 0 警告；漂移模型单点中位 326 ns。GPS 图层绘制开销、拖动延迟和 Navit 对标未测（`NAVIT-20261202-1-sim-gps-drift-01`）。需 4、5 号评审。
+
+### 对话 36：模拟导航改为模拟 GPS → 地图匹配，拖动可离开道路模拟偏航
+
+对话编号：36（组员 1；记录 ID：20261202-member1-sim-drive-fmm-01；关联对话 35）
+
+日期：2026-12-02（Asia/Shanghai）。
+
+场景：对话 35 的模拟导航中车辆位置直接取路线真值，GPS 点只用于显示。组员 1 询问后要求改为由 GPS 点经地图匹配决定位置，拖动也可离开道路以模拟偏航与重新定位。属于跨模块修改（地图交互主责 5，模拟定位/导航主责 4，FMM 与重算主责 3），未修改 3/4 号连续导航代码。
+
+工具：Claude Code（Claude 桌面应用 Code 标签页）；模型 Claude Opus 5.5（claude-opus-5-5）；应用版本未记录。
+
+提示词：
+
+```text
+我需要的是先根据路线生成模拟GPS点，然后根据这些GPS点进行地图匹配来模拟真实的导航效果。同时，更改鼠标拖动的效果，不要让鼠标只能在路经上拖动，而是可以随处移动来模拟偏航并重新定位的效果。鼠标的拖动重定位也要呈现先模拟GPS点再地图匹配的过程。
+```
+
+AI回答：
+
+> 真值（沿路线行驶或被鼠标拖到任意位置）每个模拟秒交给 SimulatedGpsLocationSource，加上漂移后发出 PositionSample；样本经 NavigationWorkflow::startNavigation() 进入既有的连续导航：16 点窗口 FMM/HMM 匹配 → 偏离路线 > 15 m 且持续 ≥ 3 s → 从匹配点重算 → 发布新路线；地图上的车辆图标与仪表盘只使用 FMM 匹配后的位置。
+
+> 拖动是瞬移，窗口里仍有旧路线上的点，HMM 会把第一批新点匹配到最近可达的节点（实测约 48 m）……属于 FMM/HMM 的拓扑约束，不是本次代码缺陷。
+
+我的理解：待用户自己填写。
+
+是否采用，以及原因：已实现并提交到分支 `codex/member-1/assignment3-open-source`（未推送）；采用原因待用户自己填写。
+
+对本组的实际价值：电脑上可以完整演示“带误差的定位 → 地图匹配 → 偏航判定 → 重新规划 → 到达”，并用鼠标随时制造偏航；新增的 `SimulatedGpsLocationSource` 遵守 `LocationSource` 契约，4 号可直接用于状态机或 G6 联调前的本地验证（仍为 Mock，不作验收证据）。验证：`navigation-simulation` 12/12、`mapNavigateGpsAndDrag` 通过、根 CTest 29/29、带真实 FMM 的 `p1-live-navigation-tests` 32/32；全链路首个匹配约 30 ms/点，拖离后 4 模拟秒发布新路线。交互延迟与 Navit 对标未测（`NAVIT-20261202-1-sim-drive-fmm-01`）。需 3、4、5 号评审。

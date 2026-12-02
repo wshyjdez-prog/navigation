@@ -47,6 +47,14 @@ public:
     // (Boost.Geometry R*-tree + closest_points, DEC-20261201-1-route-progress-01)
     // in the member-4 GeoProjector tmerc plane, then mapped to geodesic metres.
     std::optional<double> nearestTravelledM(QPointF geo) const;
+    struct RouteHit {
+        double travelledM = 0.0;  // geodesic route distance of the closest route point
+        double distanceM = 0.0;   // geo -> closest route point (planar tmerc metres)
+    };
+    std::optional<RouteHit> nearestOnRoute(QPointF geo) const;
+    // Route point at travelledM (clamped), x=longitude, y=latitude.
+    std::optional<QPointF> pointAtTravelled(double travelledM) const;
+    double totalM() const { return totalM_; }
     // Moves the vehicle to travelledM (clamped to the route). Reaching the end
     // arrives; moving back from an arrival resumes navigation in the paused state.
     bool seekTo(double travelledM);

@@ -3,6 +3,7 @@
 #include "algorithms/qt/FmmMapMatcher.h"
 #include "data/import/OsmImportParser.h"
 #include "navigation/MockLocationSource.h"
+#include "ui/map/SimulatedDrive.h"
 #include <QElapsedTimer>
 #include <QDateTime>
 #include <QSemaphore>
@@ -882,6 +883,64 @@ private slots:
         s.push(1, routeLat, 114.301);
         QVERIFY(s.waiting());
         QVERIFY(!live.match);
+    }
+
+    // 1 号：地图页模拟导航全链路——真值 → 模拟 GPS（漂移）→ 真实 FMM 匹配 → 拖离路线偏航 → 重算 → 到达。
+    void simulatedDriveMatchesReroutesAndArrives() {
+        if (qEnvironmentVariable("P1_FMM_EXECUTABLE").isEmpty() || qEnvironmentVariable("P1_UBODT_EXECUTABLE").isEmpty())
+            QSKIP("需要 P1_FMM_EXECUTABLE 与 P1_UBODT_EXECUTABLE");
+        Scenario s;
+        QVERIFY2(s.load(), qPrintable(s.flow.status()));
+        ui::SimulatedDrive drive(&s.flow);
+        drive.setAutoTick(false);
+        QVERIFY2(drive.start(), qPrintable(drive.lastError()));
+        QVERIFY(await([&]{ return !s.flow.liveNavigation().preparing &&
+            s.flow.liveNavigation().matchStatus != FmmStatus::ExecutionFailed; }, 30000));
+        auto second = [&](int count = 1) {
+            for (int i = 0; i < count; ++i) {
+                drive.tick(int(1000 / drive.speedMultiplier()));
+                await([&]{ return s.flow.navigationTaskCount() == 0; }, 8000);
+            }
+        };
+        QElapsedTimer clock;
+        clock.start();
+        second(4);
+        qInfo() << "first matches" << clock.elapsed() << "ms" << s.flow.status();
+        QVERIFY2(drive.matchedPosition(), qPrintable(s.flow.status()));
+        QVERIFY(drive.snapshot() && drive.snapshot()->currentPosition);
+        QVERIFY(*drive.matchedDistanceToRouteM() < 15.0);
+        QVERIFY(std::abs(drive.matchedPosition()->y() - routeLat) < 1e-4);  // snapped onto the route road
+        const auto oldRoute = s.flow.state().route;
+
+        drive.beginDrag();
+        // East of the connector at 114.303: the one-way parallel road is reachable from the route.
+        drive.dragTo({114.3045, parallelLat});
+        clock.restart();
+        int seconds = 0;
+        for (; seconds < 40 && drive.rerouteCount() == 0; ++seconds) second();
+        qInfo() << "reroute after" << seconds << "simulated s," << clock.elapsed() << "ms" << s.flow.status()
+                << drive.phase();
+        QVERIFY2(drive.rerouteCount() >= 1, qPrintable(s.flow.status()));
+        QVERIFY(s.flow.state().route != oldRoute);
+        QVERIFY(std::abs(s.flow.state().route.first().y() - parallelLat) < 1e-4);
+        QVERIFY(std::abs(drive.matchedPosition()->y() - parallelLat) < 1e-4);
+        // On the parallel road near the true position. Right after the jump the 16-point window still
+        // holds route fixes, so HMM may pick the nearest reachable node (measured: 114.304, ~48 m west).
+        QVERIFY(std::abs(drive.matchedPosition()->x() - 114.3045) < 0.0007);
+        QVERIFY(!drive.onRoute());  // still held by the mouse
+        drive.endDrag();
+        QVERIFY(drive.onRoute());   // released after a reroute: drives on along the new route
+        QVERIFY(std::abs(drive.truePosition()->y() - parallelLat) < 1e-4);
+
+        drive.setSpeedMultiplier(4.0);
+        clock.restart();
+        for (seconds = 0; seconds < 600 && !drive.arrived(); ++seconds) second();
+        qInfo() << "arrival after" << seconds << "ticks," << clock.elapsed() << "ms" << drive.phase();
+        QVERIFY2(drive.arrived(), qPrintable(s.flow.status() + " / " + drive.phase()));
+        QCOMPARE(drive.snapshot()->status, contracts::NavigationStatus::Arrived);
+        QVERIFY(!s.flow.liveNavigation().active);
+        drive.stop();
+        QVERIFY(!drive.active());
     }
 
     void deviationAndReroute() {

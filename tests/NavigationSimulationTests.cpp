@@ -1,5 +1,8 @@
 #include "ui/map/NavigationSimulation.h"
 #include "navigation/GpsDriftModel.h"
+#include "navigation/SimulatedGpsLocationSource.h"
+
+#include <QSignalSpy>
 
 #include <boost/geometry.hpp>
 #include <cmath>
@@ -130,6 +133,63 @@ private slots:
         QCOMPARE(simulation.travelledM(), 10.0);  // paused: no auto-advance
         simulation.stop();
         QVERIFY(!simulation.seekTo(20.0));
+    }
+
+    // ---- 1 号：模拟 GPS 位置源（LocationSource 契约）----
+    void simulatedGpsSourceContract() {
+        navigation::SimulatedGpsLocationSource source(nullptr, 11);
+        QSignalSpy positions(&source, &contracts::LocationSource::positionUpdated);
+        QSignalSpy statuses(&source, &contracts::LocationSource::statusChanged);
+        QSignalSpy errors(&source, &contracts::LocationSource::errorOccurred);
+        QCOMPARE(source.kind(), contracts::SourceKind::Mock);
+        QVERIFY(!source.publish(30.593, 114.305, 1000));  // not started
+        QCOMPARE(positions.count(), 0);
+
+        source.start();
+        QCOMPARE(source.status(), contracts::LocationStatus::Active);
+        QCOMPARE(statuses.count(), 2);  // Starting, Active
+        QCOMPARE(source.sessionId(), std::uint64_t(1));
+        const auto first = source.publish(30.593, 114.305, 1000, 8.0, 90.0);
+        QVERIFY(first);
+        QVERIFY(!source.publish(30.593, 114.305, 1000));   // timestamp must increase
+        QVERIFY(!source.publish(qQNaN(), 114.305, 2000));  // invalid truth
+        QVERIFY(source.publish(30.593, 114.3051, 2000, std::nullopt, -90.0));
+        QCOMPARE(positions.count(), 2);
+        const auto a = qvariant_cast<contracts::PositionSample>(positions[0][0]);
+        const auto b = qvariant_cast<contracts::PositionSample>(positions[1][0]);
+        QCOMPARE(a.seq, std::uint64_t(0));
+        QCOMPARE(b.seq, std::uint64_t(1));
+        QCOMPARE(a.sessionId, std::uint64_t(1));
+        QCOMPARE(a.source, contracts::SourceKind::Mock);
+        QCOMPARE(a.coordinate.crs, contracts::CoordinateSystem::WGS84);
+        QCOMPARE(a.coordinate.latitudeDeg, first->latitudeDeg);  // the emitted sample is the drifted fix
+        QVERIFY(a.coordinate.latitudeDeg != 30.593 || a.coordinate.longitudeDeg != 114.305);
+        QCOMPARE(a.speedMps.value_or(-1), 8.0);
+        QCOMPARE(b.bearingDeg.value_or(-1), 270.0);
+        QVERIFY(!b.speedMps);
+        QVERIFY(a.horizontalAccuracyM.value_or(0) > 0);
+        QCOMPARE(a.dataVersion, QString("simulated-gps-drift/1"));
+
+        source.setMaxHorizontalAccuracyM(0.01);
+        QVERIFY(source.publish(30.593, 114.3052, 3000));
+        QCOMPARE(errors.count(), 1);
+        QCOMPARE(qvariant_cast<contracts::LocationError>(errors[0][0]).code, contracts::LocationErrorCode::AccuracyTooLow);
+
+        source.stop();
+        QCOMPARE(source.status(), contracts::LocationStatus::Stopped);
+        const int afterStop = statuses.count();
+        source.stop();
+        QCOMPARE(statuses.count(), afterStop);  // repeated stop is a no-op
+        QVERIFY(!source.publish(30.593, 114.305, 9000));
+        QCOMPARE(positions.count(), 3);
+
+        // A new session restarts seq and the seeded drift: same seed -> same first fix.
+        source.start();
+        QCOMPARE(source.sessionId(), std::uint64_t(2));
+        const auto again = source.publish(30.593, 114.305, 500);
+        QVERIFY(again);
+        QCOMPARE(again->latitudeDeg, first->latitudeDeg);
+        QCOMPARE(qvariant_cast<contracts::PositionSample>(positions.last()[0]).seq, std::uint64_t(0));
     }
 
     // ---- 1 号：GPS 漂移模型 ----

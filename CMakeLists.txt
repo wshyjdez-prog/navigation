@@ -48,6 +48,8 @@ add_library(p1_ui STATIC
     src/ui/map/MapView.cpp
     src/ui/map/NavigationSimulation.cpp
     src/ui/map/NavigationSimulation.h
+    src/ui/map/SimulatedDrive.cpp
+    src/ui/map/SimulatedDrive.h
     src/ui/map/AreaLabels.cpp
     src/ui/map/AreaLabels.h
     src/ui/map/TilePyramid.cpp
@@ -146,6 +148,10 @@ if(BUILD_TESTING)
             cancelledRerouteRetainsPhysicalSlot
             candidateWaitsForLatest incompatibleCandidate sixSecondIntegrity initialPreparationRejected
             legalEmptyTableAndManualMatching preparationBudgetRecovers integrityBudgetStops)
+        # 1 号：地图页模拟导航全链路（真值 → 模拟 GPS → 真实 FMM → 拖离路线偏航 → 重算 → 到达）。
+        add_test(NAME map-simulated-drive-fmm COMMAND p1-live-navigation-tests simulatedDriveMatchesReroutesAndArrives)
+        set_tests_properties(map-simulated-drive-fmm PROPERTIES TIMEOUT 180 ENVIRONMENT
+            "QT_QPA_PLATFORM=offscreen;P1_FMM_EXECUTABLE=${P1_FMM_EXECUTABLE};P1_UBODT_EXECUTABLE=${P1_UBODT_EXECUTABLE}")
         set_tests_properties(member3-live-fmm member3-live-fix-regressions PROPERTIES TIMEOUT 180 ENVIRONMENT
             "P1_FMM_EXECUTABLE=${P1_FMM_EXECUTABLE};P1_UBODT_EXECUTABLE=${P1_UBODT_EXECUTABLE}")
     else()

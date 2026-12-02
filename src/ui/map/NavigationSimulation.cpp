@@ -186,6 +186,16 @@ void NavigationSimulation::advance(int elapsedMs) {
 }
 
 std::optional<double> NavigationSimulation::nearestTravelledM(QPointF geo) const {
+    const auto hit = nearestOnRoute(geo);
+    return hit ? std::optional<double>(hit->travelledM) : std::nullopt;
+}
+
+std::optional<QPointF> NavigationSimulation::pointAtTravelled(double travelledM) const {
+    if (!hasRoute() || !qIsFinite(travelledM)) return std::nullopt;
+    return pointAt(travelledM, nullptr);
+}
+
+std::optional<NavigationSimulation::RouteHit> NavigationSimulation::nearestOnRoute(QPointF geo) const {
     if (!hasRoute() || !projector_ || !progress_ || planarCumulativeM_.size() < 2) {
         return std::nullopt;
     }
@@ -204,7 +214,8 @@ std::optional<double> NavigationSimulation::nearestTravelledM(QPointF geo) const
     const double fraction = planarLength > 0.0
         ? qBound(0.0, (along - planarCumulativeM_[std::size_t(segment)]) / planarLength, 1.0)
         : 0.0;
-    return cumulativeM_[segment] + fraction * (cumulativeM_[segment + 1] - cumulativeM_[segment]);
+    return RouteHit{cumulativeM_[segment] + fraction * (cumulativeM_[segment + 1] - cumulativeM_[segment]),
+                    progress->distanceM};
 }
 
 bool NavigationSimulation::seekTo(double travelledM) {
