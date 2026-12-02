@@ -117,13 +117,17 @@ private slots:
             QVERIFY2(segM > 1e-9 && segM <= 15.0 + 1e-3,
                      qPrintable(QStringLiteral("frame %1: %2 m").arg(i).arg(segM, 0, 'f', 12)));
         }
-        // 每帧方向 = 所在段方位角：东段（前半）≈ 90°，北段（后半）≈ 0°。
-        const std::size_t half = track->frames.size() / 2;
+        // 每帧方向 = 所在段方位角：拐角前（东段，弧长 < 170.5 m）≈ 90°，
+        // 拐角后（北段）≈ 0°；帧弧长为 15 的整数倍（末帧 = 总长），不跨角。
+        const double cornerM = 0.002 * metresPerDegLon; // 东段弧长（拐角位置）
         for (std::size_t i = 0; i < track->frames.size(); ++i) {
+            const double arcM = (i + 1 < track->frames.size())
+                                    ? static_cast<double>(i) * 15.0
+                                    : 0.002 * kMetresPerDeg + cornerM; // 末帧 = 总长
             const auto& frame = track->frames[i];
             QVERIFY(frame.bearingDeg.has_value());
             const double bearing = *frame.bearingDeg;
-            if (i < half) {
+            if (arcM < cornerM - 1e-6) {
                 QVERIFY2(std::abs(bearing - 90.0) < 0.01,
                          qPrintable(QStringLiteral("frame %1: %2").arg(i).arg(bearing)));
             } else {
