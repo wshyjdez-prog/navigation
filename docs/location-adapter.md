@@ -8,11 +8,11 @@
 
 | 要求 | 实现 | 证据 |
 | --- | --- | --- |
-| GeoClue2 定位 | 手写 D-Bus 客户端（Qt6::DBus）：Manager.GetClient → Client 槽位绑定 → DesktopId/RequestedAccuracyLevel/SetCallbacks → Start | `navigation-geoclue2` 测试（失败路径） |
+| GeoClue2 定位 | 手写 D-Bus 客户端（Qt6::DBus）：Manager.GetClient → 设置 DesktopId/RequestedAccuracyLevel → 订阅 `Location.PositionChanged` 信号（`bus.connect`）→ Start | `navigation-geoclue2` 测试（失败路径） |
 | 状态映射 | 启动请求中 Starting；Start 成功等首个 fix → NoFix；首个位置 → Active；服务不存在/GetClient 失败 → Unavailable；Start 被拒 → PermissionDenied | `navigation-geoclue2` 各失败分支断言 |
 | 契约纪律 | 停止后零回调；会话 ID 递增；陈旧回调按代际号丢弃；精度等级 1–8 参数校验 | `navigation-geoclue2` 测试 |
 | LOCATION 权限 | 桌面会话：授权代理（gnome-shell）弹窗确认；无代理场景：per-app 白名单 drop-in 样例 `packaging/linux/geoclue/conf.d/50-p1-navigation.conf`；Flatpak：app-id `cn.p1.Navigation` | 本文档第 4 节；flatpak 清单 |
-| 模拟定位（可互换） | `MockLocationSource`：轨迹回放、暂停/0.1–32 倍速/seekTo/单步，确定性样本 | `navigation-mock` 测试 |
+| 模拟定位（可互换） | `MockLocationSource`：轨迹回放、暂停/0.1–32 倍速/seekTo/单步，确定性样本 | `navigation-location` 测试 |
 
 **已知边界（如实）**：真实取位路径（GeoClue2 Active + 真实样本）在无 GPS 的开发虚拟机不可达，仅验证失败路径；Timestamp 的 QDBusArgument 反序列化分支依赖真实 D-Bus 报文（手工构造的 QDBusArgument 是只写对象，不能单测），均属第 4 次真机联调范围。
 
@@ -31,9 +31,9 @@ PositionSample → 状态机/OffRouteDetector（偏航判定）
 
 | 路径 | 作用 |
 | --- | --- |
-| `include/contracts/LocationSource.h` | 契约：状态机、回调线程规则（回调不持锁、可重入 start/stop） |
+| `include/contracts/LocationSource.h` | 契约：线程归属与排队连接规则（信号在源所属线程发出；后台线程实现须 QueuedConnection 投递回主线程）、停止后零回调、会话代际 |
 | `src/pal/linux/location/GeoClue2LocationSource.{h,cpp}` | D-Bus 客户端实现 |
-| `src/pal/linux/location/MockLocationSource.{h,cpp}` | 模拟回放（与真实源可互换，导航层零改动） |
+| `src/navigation/MockLocationSource.{h,cpp}` | 模拟回放（与真实源可互换，导航层零改动） |
 | `packaging/linux/geoclue/conf.d/50-p1-navigation.conf` | geoclue per-app 预授权样例（无代理场景） |
 | `packaging/linux/p1-navigation.desktop` | 原生分发的 DesktopId 载体 |
 
