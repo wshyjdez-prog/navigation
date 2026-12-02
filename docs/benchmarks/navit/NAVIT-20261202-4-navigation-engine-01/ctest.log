@@ -1,0 +1,65 @@
+Wed Dec  2 11:30:41 AM UTC 2026
+Internal ctest changing into directory: /home/p1/navigation-m4gd/build-nav
+Test project /home/p1/navigation-m4gd/build-nav
+      Start  1: ui-contracts
+ 1/29 Test  #1: ui-contracts .....................   Passed    9.04 sec
+      Start  2: voice-bridge
+ 2/29 Test  #2: voice-bridge .....................   Passed   27.29 sec
+      Start  3: tile-pyramid
+ 3/29 Test  #3: tile-pyramid .....................   Passed   13.42 sec
+      Start  4: business-workflow
+ 4/29 Test  #4: business-workflow ................   Passed  135.89 sec
+      Start  5: data-import
+ 5/29 Test  #5: data-import ......................   Passed    1.84 sec
+      Start  6: data-osmx
+ 6/29 Test  #6: data-osmx ........................   Passed    0.09 sec
+      Start  7: renderer-contracts
+ 7/29 Test  #7: renderer-contracts ...............   Passed    0.59 sec
+      Start  8: voice-ffi-c-smoke
+ 8/29 Test  #8: voice-ffi-c-smoke ................   Passed    2.06 sec
+      Start  9: voice-adapter
+ 9/29 Test  #9: voice-adapter ....................   Passed   50.87 sec
+      Start 10: navigation-geoclue2
+10/29 Test #10: navigation-geoclue2 ..............   Passed   20.49 sec
+      Start 11: import-page-osmx
+11/29 Test #11: import-page-osmx .................   Passed    0.69 sec
+      Start 12: member3-models
+12/29 Test #12: member3-models ...................   Passed    0.02 sec
+      Start 13: member3-astar
+13/29 Test #13: member3-astar ....................   Passed    0.05 sec
+      Start 14: member3-roadmodel
+14/29 Test #14: member3-roadmodel ................   Passed    0.74 sec
+      Start 15: member3-route-planner
+15/29 Test #15: member3-route-planner ............   Passed    0.70 sec
+      Start 16: member3-fmm-adapter
+16/29 Test #16: member3-fmm-adapter ..............   Passed    1.74 sec
+      Start 17: navigation-location
+17/29 Test #17: navigation-location ..............   Passed    0.45 sec
+      Start 18: navigation-location-demo
+18/29 Test #18: navigation-location-demo .........   Passed    1.13 sec
+      Start 19: navigation-planner-demo
+19/29 Test #19: navigation-planner-demo ..........   Passed    1.17 sec
+      Start 20: navigation-integration
+20/29 Test #20: navigation-integration ...........   Passed    3.26 sec
+      Start 21: navigation-state-demo
+21/29 Test #21: navigation-state-demo ............   Passed    0.75 sec
+      Start 22: navigation-state
+22/29 Test #22: navigation-state .................   Passed    7.63 sec
+      Start 23: navigation-session
+23/29 Test #23: navigation-session ...............   Passed    6.01 sec
+      Start 24: navigation-route-track
+24/29 Test #24: navigation-route-track ...........   Passed    0.84 sec
+      Start 25: navigation-guidance
+25/29 Test #25: navigation-guidance ..............   Passed    0.53 sec
+      Start 26: navigation-real-planner-demo
+26/29 Test #26: navigation-real-planner-demo .....   Passed    0.40 sec
+      Start 27: navigation-real-planner
+27/29 Test #27: navigation-real-planner ..........   Passed    0.73 sec
+      Start 28: navigation-contracts
+28/29 Test #28: navigation-contracts .............   Passed    0.04 sec
+      Start 29: navigation-location-fixtures
+29/29 Test #29: navigation-location-fixtures .....   Passed    0.04 sec
+
+100% tests passed, 0 tests failed out of 29
+
+Total Test time (real) = 288.59 sec

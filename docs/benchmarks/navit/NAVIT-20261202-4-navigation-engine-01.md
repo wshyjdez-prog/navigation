@@ -12,25 +12,25 @@
 
 不含 GeoClue2 真实取位（本环境无 GPS，从未运行过真实路径，无可比运行指标，见 `docs/location-adapter.md` 已知边界）；不含 3 号真实规划/匹配（偏航偏离量为脚本注入，重算经 StubRoutePlanner）。
 
-本组提交：main `3ea8cf7`（PR #18 状态机 / PR #19 GeoClue2 修复 / PR #20 会话封装）。关联旧报告：`NAVIT-20261101-4-planner-bridge-01`（第 2 次规划对接层，同分支线）。
+本组提交：main `d1e4f80`（第 3 次作业 PR #18–#25 全部合入：状态机、GeoClue2 修复与授权配置、会话封装、路线轨迹构造、转向引导生成、第三方核对四项修复）。关联旧报告：`NAVIT-20261101-4-planner-bridge-01`（第 2 次规划对接层，同分支线）。**修订说明（2026-12-02）**：初版把基线写成 `3ea8cf7`（PR #18–#20）却引用了其后才合入的 29 项 CTest 结果，基线与结果对不上；本版在 `d1e4f80` 复测并附原始数据目录，数字以本版为准。
 
 ## 环境与数据
 
-统一虚拟机（Ubuntu 24.04.5，Qt 6.4.2，**Debug 构建**），全新克隆 main `3ea8cf7`（`~/navigation-m4sess`）。数据为**合成 9 帧轨迹**（`NavigationStateDemo` 内嵌，时间戳 1 s 间隔，帧 0–3 沿线、4–7 偏离 20 m、8 回归）——模拟数据，非真实 GPS/地图场景。Navit：**本机未安装**（apt 源候选 `0.5.6+dfsg.1-2build4`；1 号维护的对标基线为 0.5.7，未部署到本机）。
+统一虚拟机（Ubuntu 24.04.4 LTS，Qt 6.4.2，GCC 13.3.0，Boost 1.83.0，**Debug 构建**），main `d1e4f80`，**全新构建目录 `~/navigation-m4gd/build-nav`**（CMake configure + Ninja 全量构建 0 错误、4 号零警告；3 条既有警告为 2 号/5 号模块）。数据为**合成 9 帧轨迹**（`NavigationStateDemo` 内嵌，时间戳 1 s 间隔，帧 0–3 沿线、4–7 偏离 20 m、8 回归）——模拟数据，非真实 GPS/地图场景。Navit：**本机未安装**（apt 源候选 `0.5.6+dfsg.1-2build4`；1 号维护的对标基线为 0.5.7，未部署到本机）。环境与逐次原始数据：`docs/benchmarks/navit/NAVIT-20261202-4-navigation-engine-01/`（`environment.txt`、`run-1..3.log`、`ctest.log`、`sha256.txt`）。
 
 ## 方法
 
-- 端到端场景：`p1-nav-state-demo`（start → 后台规划 → 沿线行驶 → 偏航确认 → 自动重算 → 回归 → 到达 → stop 零回调），10 倍速回放；`/usr/bin/time -f '%e s / %M KB'` 计墙钟与峰值 RSS，连续 3 次，未预热。
-- 正确性：CTest 全量（27 项）；`navigation-state-demo` 断言汇总（偏航确认/自动重算/重算采纳/到达各 1 次、导航会话 id==1、stop 后零回调）；`navigation-session`（会话封装 6 场景：全链路到到达、偏航重算、暂停/恢复两层语义、倍速/跳转、stop 静默、来源切换）。
+- 端到端场景：`build-nav/src/navigation/p1-nav-state-demo`（start → 后台规划 → 沿线行驶 → 偏航确认 → 自动重算 → 回归 → 到达 → stop 零回调），10 倍速回放；`/usr/bin/time -f '%e s / %M KB'` 计墙钟与峰值 RSS，连续 3 次，未预热。
+- 正确性：CTest 全量（**29 项**，`ctest --test-dir build-nav --output-on-failure`）；`navigation-state-demo` 断言汇总（偏航确认/自动重算/重算采纳/到达各 1 次、导航会话 id==1、stop 后零回调）；`navigation-session`（会话封装 7 场景：全链路到到达、偏航重算、暂停/恢复两层语义、倍速/跳转、stop 静默、来源切换、规划器替换）。
 
 ## 结果（本组）
 
 | 指标 | 值 | 说明 |
 | --- | --- | --- |
-| 端到端模拟导航场景墙钟（3 次） | 0.74 / 0.73 / 0.73 s | 9 帧 × 50 ms 回放节流为主；含 1 次后台重算链路（stub 计算延迟为注入值 30 ms，不代表真实规划） |
-| 峰值 RSS（3 次） | 11,300 / 11,348 / 11,364 KB | `/usr/bin/time -v` 口径的 `%M` |
-| CTest | 29/29 通过（158.41 s 全量；navigation-session 5.93 s、navigation-guidance 0.48 s） | 含状态机 31 例、契约 16 例、会话 6 场景、路线轨迹 6 例、转向引导 11 例等 |
-| 重算触发正确性 | 偏航确认 1 次、RerouteRequested 1 次、RouteUpdated 1 次、到达 1 次 | 3 次运行断言汇总一致 |
+| 端到端模拟导航场景墙钟（3 次） | 0.72 / 0.72 / 0.73 s | 9 帧 × 50 ms 回放节流为主；含 1 次后台重算链路（stub 计算延迟为注入值 30 ms，不代表真实规划）。原始输出 `run-1..3.log` |
+| 峰值 RSS（3 次） | 11,316 / 11,332 / 11,348 KB | `/usr/bin/time` 口径的 `%M` |
+| CTest | 29/29 通过（288.59 s 全量；navigation-session 6.01 s、navigation-guidance 0.53 s） | 含状态机 31 例、契约 16 例、会话 7 场景、路线轨迹 6 例、转向引导 13 例等；完整逐项输出 `ctest.log` |
+| 重算触发正确性 | 偏航确认 1 次、RerouteRequested 1 次、RouteUpdated 1 次、到达 1 次 | 3 次运行断言汇总一致（`run-1..3.log` 末尾"断言汇总"） |
 
 限制：Debug 构建（Release 未测）；合成轨迹；偏离量为脚本注入（生产由 3 号 MapMatcher 提供，见 `NAVIT-20261127-1-track-matching-01` 的 FMM 实测 47 s——实时逐帧匹配不可行，偏离量来源待 4/3 号商定）。
 

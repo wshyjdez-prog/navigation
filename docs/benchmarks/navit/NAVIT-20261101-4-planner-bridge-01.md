@@ -27,6 +27,18 @@
 
 本轮不产生性能结论，未计算优劣倍数。对接层引入的工作线程与队列连接开销（微秒级投递成本）未单独测量，待真实算法接入后随模块补测。
 
+## 复现命令与原始数据（2026-12-02 补）
+
+- 正确性验证命令（当时统一虚拟机、基线 `cb056d0` + 分支 `codex/member-4/assignment2-integration`）：
+  ```sh
+  cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+  cmake --build build -j2
+  ctest --test-dir build --output-on-failure        # 9/9（含 navigation-integration 7 例、navigation-planner-demo）
+  ./build/src/navigation/p1-planner-demo            # 300ms 模拟计算、主线程心跳与路线输出
+  ```
+- 原始逐次日志**当时未留存**（受阻报告，无性能测量数据；构建/测试输出只记录了汇总结论）——如实登记，不回填。此后 4 号报告的原始数据统一落 `docs/benchmarks/navit/<报告ID>/`（如 `NAVIT-20261202-4-navigation-engine-01/`）。
+- 上述测试在当前 main 已由 `navigation-integration`、`navigation-planner-demo`、`navigation-real-planner` 持续回归覆盖（2026-12-02 全量 CTest 29/29，见 `NAVIT-20261202-4-navigation-engine-01/ctest.log`）。
+
 ## 恢复与补测
 
 1. 1 号建立 Navit 共同基线（版本/配置/数据）后，4 号核查 Navit 路线重算的可观测计时边界（触发至新路线可用）。
