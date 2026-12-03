@@ -32,7 +32,12 @@ add_library(p1_navigation STATIC
     GuidanceRoutePlanner.cpp
     # 修复轮：球面几何原语统一入口（haversine/方位角，Boost.Geometry）。
     SphericalGeometry.h
-    SphericalGeometry.cpp)
+    SphericalGeometry.cpp
+    # 方案 B 过渡（2026-12-03）：内置偏离量计算（点到路线折线，Boost.Geometry
+    # cross_track；偏离量最终归属仍为 3 号方案 A 接口，见
+    # docs/navigation-session-integration.md 第 4 节）。
+    RouteDeviationCalculator.h
+    RouteDeviationCalculator.cpp)
 # 子目录中相对路径 src 会解析为 src/navigation/src，故使用绝对路径。
 target_include_directories(p1_navigation PUBLIC
     "${CMAKE_SOURCE_DIR}/src"
@@ -136,6 +141,16 @@ if(BUILD_TESTING)
         "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
     add_test(NAME navigation-guidance COMMAND p1-navigation-guidance-tests)
     set_tests_properties(navigation-guidance PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # 偏离量计算（方案 B 过渡）单元测试：无证据路径/沿线零距离/横向 20 m/
+    # 段外端点距离/多段最小值/确定性。
+    qt_add_executable(p1-route-deviation-tests tests/RouteDeviationCalculatorTests.cpp)
+    target_link_libraries(p1-route-deviation-tests PRIVATE p1_navigation Qt6::Test)
+    target_compile_options(p1-route-deviation-tests PRIVATE
+        "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
+        "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+    add_test(NAME navigation-route-deviation COMMAND p1-route-deviation-tests)
+    set_tests_properties(navigation-route-deviation PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
 # ── 4 号：3 号真实 A* 规划器对接（P1_NAVIGATION_REAL_PLANNER=ON 时参与构建）──

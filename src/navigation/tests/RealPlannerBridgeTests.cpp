@@ -22,6 +22,7 @@
 
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <memory>
 
 using namespace p1::navigation;
@@ -32,21 +33,18 @@ using p1::contracts::NavigationStatus;
 namespace {
 
 // 与演示程序一致：样例图米制原点 → WGS84 投影原点 (60°N, 116°E)。
+// 投影为 Boost.Geometry srs tmerc（与 1 号 roadmodel 同款，开源口径统一）。
 constexpr double kOriginLatDeg = 60.0;
 constexpr double kOriginLonDeg = 116.0;
-constexpr double kMetresPerDegLat = 111320.0;
-const double kMetresPerDegLon = kMetresPerDegLat * std::cos(qDegreesToRadians(kOriginLatDeg));
 
 GeoProjector makeProjector() {
-    return GeoProjector(kOriginLatDeg, kOriginLonDeg, kMetresPerDegLat, kMetresPerDegLon);
+    return GeoProjector(kOriginLatDeg, kOriginLonDeg);
 }
 
 p1::contracts::GeoCoordinate nodeCoordinate(double xM, double yM) {
-    p1::contracts::GeoCoordinate c;
-    c.crs = p1::contracts::CoordinateSystem::WGS84;
-    c.latitudeDeg = kOriginLatDeg + yM / kMetresPerDegLat;
-    c.longitudeDeg = kOriginLonDeg + xM / kMetresPerDegLon;
-    return c;
+    const auto coordinate = makeProjector().inverse(xM, yM);
+    Q_ASSERT(coordinate.has_value());
+    return *coordinate;
 }
 
 p1::contracts::RoutePlanRequest makeRequest(std::uint64_t requestId,
@@ -98,15 +96,20 @@ private slots:
     // 1. 投影器：已知节点往返 + 非法输入拒绝（纯单元，不依赖规划器）。
     void projectorRoundTripAndRejection() {
         const auto projector = makeProjector();
-        // 样例图全部 5 个节点：往返误差必须远小于 3 号 locateNode 的 1e-6 m 吸附容差。
+        // 样例图全部 5 个节点：往返误差必须远小于 3 号 locateNode 的 1e-6 m 吸附
+        // 容差。tmerc 实测 ~1e-9 m 量级，断言取 1e-7 m（裕度 10 倍以上）。
         const std::pair<double, double> nodes[] = {{0.0, 0.0}, {3.0, 0.0}, {6.0, 0.0},
                                                    {0.0, 5.0}, {99.0, 99.0}};
         for (const auto& [x, y] : nodes) {
             const auto point = projector(nodeCoordinate(x, y));
             QVERIFY(point.has_value());
-            QVERIFY(std::fabs(point->x_m - x) < 1e-9);
-            QVERIFY(std::fabs(point->y_m - y) < 1e-9);
+            QVERIFY(std::fabs(point->x_m - x) < 1e-7);
+            QVERIFY(std::fabs(point->y_m - y) < 1e-7);
         }
+        // 逆变换非法输入（NaN/Inf）拒绝。
+        QVERIFY(!projector.inverse(std::nan(""), 0.0).has_value());
+        QVERIFY(!projector.inverse(0.0, std::numeric_limits<double>::infinity())
+                     .has_value());
         // 非法输入：非 WGS84 坐标系（契约枚举仅 WGS84/GCJ02/BD09）、NaN/Inf → nullopt
         //（交由 3 号按 InvalidNode 处理）。
         p1::contracts::GeoCoordinate bad = nodeCoordinate(1.0, 1.0);
