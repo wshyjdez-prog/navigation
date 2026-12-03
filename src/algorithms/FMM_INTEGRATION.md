@@ -2,7 +2,7 @@
 
 ## 第三次作业连续导航
 
-先在算法工作台加载 OSM 或 OSMX 道路并计算路线，再从“轨迹”页启动模拟 GPS 回放。回放用 `FixedTrackLoader` 的 WGS84 CSV/JSON 格式，含样本时间戳和 `dataVersion`。实际定位模块可在工作流所属线程传入已有 `LocationSource`，也可提交 `PositionSample`。与批量 CSV 一致，外部程序可用 `P1_FMM_EXECUTABLE` 和 `P1_UBODT_EXECUTABLE` 指定。
+先在算法工作台加载 OSM 或 OSMX 道路并计算路线，再从“轨迹”页启动模拟 GPS 回放。回放用 `FixedTrackLoader` 的 WGS84 CSV/JSON 格式，含样本时间戳和 `dataVersion`。实际定位模块可在工作流所属线程传入已有 `LocationSource`，也可提交 `PositionSample`。与批量 CSV 一致，外部程序可用 `P1_FMM_EXECUTABLE` 和 `P1_UBODT_EXECUTABLE` 指定；应用（地图页导航、算法页）另按程序旁 `../libexec`、构建时 CMake 变量 `P1_FMM_BACKEND_DIR`（2026-12-02，1 号）与 `PATH` 查找。`P1_FMM_EXECUTABLE` 作为 CMake 变量时会同时启用官方样例测试并要求样例路径，只为让应用找到程序时请用 `P1_FMM_BACKEND_DIR`。连续导航的 UBODT 阈值为 300 m（`LiveNavigationOptions::ubodtDeltaM`，2026-12-03）：`fmm` 每个定位点都重新加载 UBODT，2000 m 在新加坡稠密路网上单点 11 s；批量 CSV 匹配仍为 2000 m。
 
 连续会话共用规划时的道路快照和路线模式。行车模式按已选机动车规则构建子图，FMM 路网、ID 表及 UBODT 由该子图生成并在会话内复用。有效匹配点投影到当前路线的米制折线，得到横向偏离和沿线累计距离。偏航依据连续源序号、严格大于 15 m、至少三帧及跨度至少 3 s 确认，重算最小间隔为 10 s。
 
@@ -36,7 +36,9 @@ MapMatchRequest(WGS84, requestId, locationSeq, routeId)
 
 `runFmm(config, points, cancel)` 是同步批量入口：输入为有序的 **路网坐标**，支持 2..256 点；返回状态、错误消息、逐观测道路 ID、逐观测投影点、完整道路序列、匹配几何、道路误差、数据版本、输入点数、调用耗时及新生成的原始 CSV。供后台线程或独立测试调用，不能直接在 GUI 线程运行。
 
-`FmmMapMatcher::requestMatch(request)` 保持公共签名，必须在对象所属线程调用。requestId 为正数且严格递增；locationSeq 首次允许为 0，之后严格递增；非法经纬度、非 WGS84、倒序或重复序号返回 0，不改变当前任务。有效请求的重复坐标保留。默认窗口 16 点，可设 2..256；首个点异步返回空 `matched`，内部状态 `WaitingForPoints`。routeId 改变清空窗口；调用方在停止、新定位会话或时间断层时调用具体类 `resetWindow()`。公共请求没有时间戳，不能自动识别长时间间隔、计算速度或 GPS 时序质量；只以 locationSeq 排序。
+`FmmMapMatcher::requestMatch(request)` 保持公共签名，必须在对象所属线程调用。
+
+连续导航匹配（2026-12-03，1 号授权，`DEC-20261203-1-map-matching-01` 方案 B）：具体类重载 `requestMatch(request, horizontalAccuracyM)` 随窗口保存每点报告精度；`setAdaptiveError(FmmAdaptiveError{})` 时每窗 gps_error = 精度中位数夹在 5–30 m（无精度 10 m）、radius = 6σ 夹在 60–200 m（经 `runFmm(..., FmmWindowParameters)` 传入，不复制配置）；`FmmConfig::reverseTolerance` 传 `--reverse_tolerance`（导航用 0.5），候选数导航用 48。`setRouteSnap(true)` 时在工作线程对窗口末点执行 `applyRouteSnap()`（`progress/RouteSnapPrior.h`：路线先验 2.5σ 门限且 σ ≥ 8 m、航向 ≤ 100°、沿线不回退、离开需连续两次），输出点与 `distanceToRouteM` 来自稳定层；`lastDetails()` 中 FMM 原始 opath/pgeom 不变。两项默认关闭，由 `NavigationWorkflowLive` 开启。requestId 为正数且严格递增；locationSeq 首次允许为 0，之后严格递增；非法经纬度、非 WGS84、倒序或重复序号返回 0，不改变当前任务。有效请求的重复坐标保留。默认窗口 16 点，可设 2..256；首个点异步返回空 `matched`，内部状态 `WaitingForPoints`。routeId 改变清空窗口；调用方在停止、新定位会话或时间断层时调用具体类 `resetWindow()`。公共请求没有时间戳，不能自动识别长时间间隔、计算速度或 GPS 时序质量；只以 locationSeq 排序。
 
 `cancel(id)` 是具体类扩展，取消后静默丢弃回调；`resetWindow()` 取消全部任务并清空窗口/最后结果，允许新会话的 locationSeq 重新从 0 开始，requestId 仍须递增。新请求将旧任务标为取消；worker 每约 50 ms 检查取消并终止子进程（进程启动等待上限 3 秒）。旧结果即使已完成，也不能覆盖新请求。析构取消任务、断开 watcher；后台任务只持有按值复制的配置、坐标及转换函数、共享原子标志，不引用对象。临时目录在子进程回收后删除。
 

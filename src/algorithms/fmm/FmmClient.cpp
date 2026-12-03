@@ -102,7 +102,9 @@ FmmResult parseFmmOutput(const QByteArray& bytes, std::size_t expectedPoints) {
 }
 
 static FmmResult runFmmProcess(const FmmConfig& config, const std::vector<FmmPoint>& points,
-                 const FmmCancellation& cancel) {
+                 const FmmCancellation& cancel, const FmmWindowParameters& window) {
+    const double radius = window.radius.value_or(config.radius);
+    const double gpsError = window.gpsError.value_or(config.gpsError);
     QElapsedTimer clock;
     clock.start();
     FmmResult result;
@@ -123,8 +125,9 @@ static FmmResult runFmmProcess(const FmmConfig& config, const std::vector<FmmPoi
         if (!finite(p)) return finish(FmmStatus::InvalidInput, QStringLiteral("Non-finite network coordinate"));
     if (config.datasetId.isEmpty() || config.networkVersion.isEmpty() ||
         config.networkVersion != config.ubodtNetworkVersion || config.coordinateDefinition.isEmpty() ||
-        config.candidates <= 0 || !std::isfinite(config.radius) || config.radius <= 0 ||
-        !std::isfinite(config.gpsError) || config.gpsError <= 0 || config.timeoutMs <= 0)
+        config.candidates <= 0 || !std::isfinite(radius) || radius <= 0 ||
+        !std::isfinite(gpsError) || gpsError <= 0 || config.timeoutMs <= 0 ||
+        !(config.reverseTolerance >= 0 && config.reverseTolerance <= 1))
         return finish(FmmStatus::InvalidConfiguration, QStringLiteral("Check CRS, units, network/UBODT version and parameters"));
     for (const auto& path : {config.executable, config.networkFile, config.ubodtFile})
         if (!QFileInfo(path).isAbsolute() || !QFileInfo(path).isFile())
@@ -156,8 +159,9 @@ static FmmResult runFmmProcess(const FmmConfig& config, const std::vector<FmmPoi
         QStringLiteral("--gps"), gpsPath, QStringLiteral("--output"), outputPath,
         QStringLiteral("--output_fields"), QStringLiteral("opath,cpath,pgeom,mgeom,error"),
         QStringLiteral("--candidates"), QString::number(config.candidates),
-        QStringLiteral("--radius"), QString::number(config.radius, 'g', 17),
-        QStringLiteral("--error"), QString::number(config.gpsError, 'g', 17),
+        QStringLiteral("--radius"), QString::number(radius, 'g', 17),
+        QStringLiteral("--error"), QString::number(gpsError, 'g', 17),
+        QStringLiteral("--reverse_tolerance"), QString::number(config.reverseTolerance, 'g', 17),
         QStringLiteral("--log_level"), config.collectLoadTiming ? QStringLiteral("2") : QStringLiteral("4")});
     if (!process.waitForStarted(qMin(config.timeoutMs, 3000)))
         return finish(FmmStatus::ExecutionFailed, process.errorString());
@@ -290,8 +294,9 @@ void verifyFiles(const FmmConfig& config, const FmmCancellation& cancel,
 }
 
 FmmResult runFmm(const FmmConfig& config, const std::vector<FmmPoint>& points,
-                 const FmmCancellation& cancel, const FmmAuditRequest& audit) {
-    if (!config.resources) return runFmmProcess(config, points, cancel);
+                 const FmmCancellation& cancel, const FmmAuditRequest& audit,
+                 const FmmWindowParameters& window) {
+    if (!config.resources) return runFmmProcess(config, points, cancel, window);
     FmmResourceReport report;
     auto failure = [&](FmmStatus status, const QString& reason) {
         FmmResult result;
@@ -321,7 +326,7 @@ FmmResult runFmm(const FmmConfig& config, const std::vector<FmmPoint>& points,
         if (report.health != Health::Verified)
             return failure(cancelled(cancel) ? FmmStatus::Cancelled : FmmStatus::ExecutionFailed, report.reason);
     }
-    auto result = runFmmProcess(config, points, cancel);
+    auto result = runFmmProcess(config, points, cancel, window);
     report.backendTimeout = result.status == FmmStatus::TimedOut;
     const auto after = inspectFiles(*config.resources, report); // also after cancellation and child reaping
     if (!after) return failure(FmmStatus::InvalidConfiguration, report.reason);

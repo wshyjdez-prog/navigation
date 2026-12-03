@@ -14,6 +14,8 @@ namespace p1::algorithms {
 struct RouteProgress {
     double distanceM{};  // shortest distance from the point to the route
     double alongM{};     // route length from the start to the closest point
+    double x{}, y{};     // the closest route point (same planar metres)
+    double dirX{}, dirY{};  // unit direction of travel on that route segment
 };
 
 // Immutable, thread-safe once built; build it once per published route.

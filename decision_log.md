@@ -38,6 +38,8 @@
 | `DEC-20261201-1-nav-fsm-01` | 导航五态与偏航去抖（4 号 `NavigationStateMachine`/`OffRouteDetector`）开源化 / 1 授权，主责 4 | 已完成（Navit 对标受阻/不适用） | B1 Boost.MSM、B2 Boost.Statechart | B1；B2 已清理 | `NAVIT-20261201-1-open-source-swap-01`、AI 日志 34 |
 | `DEC-20261201-1-geo-projector-01` | 规划对接投影（4 号 `GeoProjector`）开源化 / 1 授权，主责 4，对接 3 | 已完成（Navit 不可比） | C1 Boost.Geometry srs tmerc、C2 GeographicLib TransverseMercator | C1；C2 已清理 | `NAVIT-20261201-1-open-source-swap-01`、AI 日志 34 |
 | `DEC-20261201-1-offline-package-01` | 离线包安装暂存（2 号 StorageAdapter）开源化 / 1 授权，主责 2；X07 未替代 | 已完成（Navit 不适用） | D1 libarchive、D2 OSTree | D1；D2 已清理 | `NAVIT-20261201-1-open-source-swap-01`、AI 日志 34 |
+| `DEC-20261202-1-guidance-maneuver-01` | 导航语音引导的转弯（机动点）识别 / 1（影响 4 引导、5 转向卡） | 已完成（Navit 对标受阻待补） | A 纯几何转角、B 路网拓扑+转角 | B；A、试验开关与试验程序已清理 | project.md 2026-12-02 语音引导记录；AI 日志 37；NAVIT-20261202-1-voice-guidance-01 |
+| `DEC-20261203-1-map-matching-01` | 连续地图匹配（FMM/HMM）在高密度路网的错路 / 1 授权，主责 3，影响 4（偏航判定）、5（车辆显示） | 已完成（Navit 对标受阻待补） | A 参数调整（自适应误差）+扩大候选、B A+输出稳定层 | B（清理后加稳定层 σ 下限 8 m 并复测）；试验开关与试验程序已清理 | project.md 2026-12-03 地图匹配记录；AI 日志 40； `NAVIT-20261203-1-map-matching-01`；试验数据 `docs/benchmarks/trials/DEC-20261203-1-map-matching-01/` |
 
 ### DEC-20261201-1-route-progress-01：偏航距离/沿线里程改用开源几何
 
@@ -412,6 +414,140 @@
 - 保留证据：三组合原始数据 `docs/benchmarks/navit/NAVIT-20261123-1-voice-01/`（`raw.csv`、`run.log` 等），最终方案复测 `…/final/`。
 - 完成：2026-11-23。
 
+### DEC-20261203-1-map-matching-01：连续地图匹配在高密度路网的错路
+
+#### 1. 背景与约束
+
+- 发起：2026-12-03（Asia/Shanghai），组员 1（本对话已确认“1 号”）。状态：**已完成**（Navit 对标受阻待补）。跨模块：地图匹配属 3 号（`src/algorithms/`），偏航判定属 4 号（> 15 m 且 ≥ 3 s，未改），车辆显示属 5 号/1 号地图页。
+- 任务原文：“地图匹配模块还是存在问题，在新加坡这种高密度路网的情况下经常会偏移到其他道路中，推荐方案并优化这个模块。”（附新加坡 Thomson Road/惠德里路截图：橙色匹配轨迹落到平行道路后折返）
+- 诊断（代码事实）：①`FmmConfig` 默认 `candidates = 8`，而导出给 FMM 的是两点有向边，路口处 4–8 条边与观测点几乎等距，正确道路可能不在 8 个最近候选内；②`gpsError = 50 m`、`radius = 300 m`，远大于模拟漂移（默认偏差 σ 4 m），FMM 发射概率 `exp(-0.5(d/σ)²)` 对相距十几米的平行路几乎相同；③每个 16 点窗口独立匹配，只取窗口末点（无后续观测），相邻窗口之间无连续性；④FMM 不使用行驶方向。另：FMM 19ef34e 在任一观测点无候选时整窗失败（`search_tr_cs_knn` 返回空），因此半径不能过小。
+- 跨组接口：X05 沿用已确认的开源 FMM（`DEC-20261101-3-open-source-01`），本次不改接口来源；`MapMatcher` 公共契约未改（`FmmMapMatcher` 新增具体类重载，传入定位报告精度）。
+- 基线：分支 `codex/member-1/assignment3-open-source` @ `77304d0`，另有未提交修改（语音引导 `DEC-20261202-1-guidance-maneuver-01` 等，见 git status），本次不动这些文件的既有内容。
+
+#### 2. 全部候选与第一次选择
+
+| 组合 | 内容 | 预期利弊（展示时，非实测） | 入选 |
+| --- | --- | --- | --- |
+| A 参数调整 + 扩大候选 | candidates 8→48；gpsError/radius 按定位精度自适应；窗口 16 不变 | 改动最小；原因 3、4 仍在 | 是 |
+| B A + 输出稳定层 | A 之上：航向一致性、滞回（离开路线需连续 2 次）、导航路线先验（2.5σ 门限内且路线与 HMM 道路拟合相差 < σ 时吸附路线） | 覆盖原因 1–4；可能延迟偏航 1–2 s | 是 |
+| C A + 固定滞后平滑 | 取 Viterbi 倒数第 3 点再沿边外推 | 路口外推易错、约 2 s 滞后 | 否 |
+| D Valhalla Meili 在线匹配 | 换带航向的在线 HMM | 依赖重（瓦片构建、protobuf），离线分发成本高 | 否（不推荐） |
+
+- 同时展示“忽略：仅本次跳过对比”。组员 1 于 2026-12-03 选择原文：“A 参数调整+扩大候选 (Recommended),B A+输出稳定层 (Recommended)”。
+
+#### 3. 实现范围与实测方法
+
+- 共享（A、B 都用）：`FmmConfig::reverseTolerance` 与 `--reverse_tolerance` 参数（FMM 同一有向边上允许的回退比例，取 0.5，消除两点边上的 GPS 抖动回退）；`FmmWindowParameters` 与 `runFmm(..., window)`（按窗口覆盖 gps_error/radius，不复制含全网 ID 表的配置）；`LiveNavigationOptions::matching`（`MatchTuning`：candidates/radiusM/gpsErrorM/reverseTolerance/adaptiveError/routeSnap，默认仍为试验前取值）；`RouteProgress` 增加最近点坐标与路段方向（`x/y/dirX/dirY`）。
+- A 专属：`FmmAdaptiveError`、`adaptiveWindowParameters()`（σ = 窗口内报告精度中位数，夹在 5–30 m，无精度时 10 m；radius = 6σ，夹在 60–200 m。展示时写的“40–80 m”下限提高到 60 m，避免 FMM 因单点无候选整窗失败）、`FmmMapMatcher::requestMatch(request, accuracy)` 与 `setAdaptiveError()`。注意 B 也包含 A。
+- B 专属：`src/algorithms/progress/RouteSnapPrior.{h,cpp}`（`applyRouteSnap()` 纯函数：FMM 点已在路线上则保留；观测离路线 ≤ 2.5σ 且 ≤ |观测−HMM| + σ、近 3 点位移 ≥ 8 m 时与路线方向夹角 ≤ 100°、沿线位置不回退超过 σ + 20 m → 输出路线投影；已吸附时第一次否决仍保持路线点，第二次或超出门限才离开）；`FmmMapMatcher::setRouteSnap()` 与 `snapState_`；`NavigationWorkflowLive` 中 `setRouteSnap(options.matching.routeSnap)`。
+- 试验专属：`tests/MatchingTrial.cpp` 与 CMake 目标 `p1-matching-trial`（不进 CTest）；单元测试 `LiveNavigationTests::adaptiveMatchError`（A）、`routeSnapPrior`（B）、`routeGeometry` 新增断言（共享）。
+- 环境：Ubuntu 24.04.5 LTS（本机桌面，非统一 VM，内核 7.0.0-44）、i7-13620H 8 线程、9.7 GiB；GCC 13.3.0、CMake 3.28.3、Qt 6.4.2、Boost 1.83.0；Release；FMM `/home/abt/fmm-backend/bin/fmm`（cyang-kth/fmm@19ef34e）。
+- 数据：新加坡导入缓存（`singapore.osm.pbf` SHA256 `678241f4…a98810d`），行车模式，7 条路线（`thomson-n2s/s2n` 为截图区域 Thomson Road/惠德里路、`toapayoh-w2e/e2w`、`cbd`、`orchard`、`bedok`，各加载半径 1.5 km）。真值按规划路线 11 m/s 行驶，1 Hz；漂移用 `GpsDriftModel`：`default`（地图页 `SimulatedDrive` 所用参数，偏差 σ 4 m、多路径 0.8 次/分 12–35 m）与 `urban`（`urbanCanyon()`，偏差 σ 12 m、多路径 2 次/分 20–50 m）；种子 202612031、202612032。每组合 7×2×2 = 28 次，共 5752 个定位点。
+- 正确性口径：匹配点到真值路线（规划路线折线，网络投影米）的横向距离 > 5 m 记为“错路”；跳变 = 错路/正确状态切换次数；误差 = 匹配点到真值点距离；“误重算” = 一直沿原路线行驶却发生的重算次数。每个定位点等待后台任务完成后才发下一点（不丢点）。
+- 计时：质量试验三组合并行运行（不影响质量结果）；耗时与内存另做顺序运行（`thomson-n2s` + `toapayoh-w2e`，default，种子 1，`/usr/bin/time -v`，峰值 RSS 含 fmm 子进程）。`applyRouteSnap` 单独微基准（每点 100 次取均值）。
+- 迭代 1（已保留，不计入最终比较）：A/B 先用固定 σ = 10 m、radius 120 m，与展示的“按精度自适应”不一致，部分结果显示 urban 漂移下 A 错路 23.4%（基线 13.9%），遂中止并按展示内容改为自适应后重跑（迭代 2）。原始数据：`iter1-fixed-sigma/`。
+- 命令：`P1_FMM_EXECUTABLE=… P1_UBODT_EXECUTABLE=… build/p1-matching-trial --cache <singapore.sqlite> --variant baseline|A|B --seeds 1,2 --profiles default,urban --out runs-<v>.csv --fixes fixes-<v>.csv`；汇总 `python3 -I aggregate.py <dir>`。原始数据：`docs/benchmarks/trials/DEC-20261203-1-map-matching-01/`。
+
+#### 4. 实测指标与已有模块契合度
+
+| 指标（28 次，5752 点） | 基线（k8 / σ50 / r300） | A 自适应参数 + k48 | B = A + 稳定层 |
+| --- | --- | --- | --- |
+| 错路率 default / urban / 合计 | 3.36% / 11.43% / **7.17%** | 6.02% / 16.30% / **11.13%** | 2.52% / 3.75% / **3.13%** |
+| 跳变次数（合计） | 284 | 366 | 144 |
+| 最长连续错路（s） | 14 | 22 | 9 |
+| 横向距离 P95（m） | 8.70 | 15.06 | 0.00 |
+| 匹配点误差中位 / P95（m） | 6.03 / 30.06 | 6.03 / 30.07 | 5.44 / 29.06 |
+| 无匹配结果的点 | 394（urban 347） | 58 | 38 |
+| 误重算（次 / 涉及次数） | 14 / 11 | 30 / 17 | 10 / 9 |
+| 截图区域 thomson-s2n 错路率 | 13.45% | 20.34% | 6.12% |
+| 每点匹配耗时中位 / P95（ms，顺序运行） | thomson 261.9/267.8；toapayoh 284.4/293.0 | 257.0/262.6；288.7/295.8 | 262.1/267.4；285.2/294.1 |
+| 吞吐 | 约 3.5–3.8 点/秒（受 fmm 每次重载 UBODT 限制，三者相同） | 同左 | 同左 |
+| 稳定层自身耗时 | 不适用 | 不适用 | 中位 0.47–0.58 µs/点、P95 ≤ 0.76 µs；路线索引构建 5.7–10.5 µs（并行负载下测得） |
+| 峰值内存（含 fmm 子进程） | 84.1 MiB | 83.8 MiB | 83.8 MiB |
+
+- 结论：B 在 7 条路线上错路率均最低（1.81–6.12%；基线 4.14–13.45%，A 5.62–20.34%，逐路线见 `per-route.txt`）。
+- 更正（2026-12-03）：首次展示时逐路线错路率误用了 `wrong_pct` 列求和（曾写 thomson-s2n 13.86%/17.21%/5.16%、B 0.69–5.16%），已按“错路点数 / 匹配点数”重算；合计指标不受影响。A 单独使用反而变差：σ 收紧后 HMM 更跟随连续偏差（urban 偏差 σ 12 m）走到平行道路，扩大候选也让平行路更容易进入候选；B 的改善主要来自稳定层。B 剩余错误多为 2–6 s 的多路径跳点（观测偏离 17–50 m，超过门限立即离开路线）及其引起的误重算。
+- 契合度（标准：契约改动、回归、偏航时延、线程/资源、依赖）：公共契约不变；临时把默认值设为 A、B 时，真实 FMM `p1-live-navigation-tests` 均 34/34；B 默认下根 CTest 30/30，`realDriveReroute`（武汉 + 新加坡真实缓存，拖离路线）2/2，拖离后 4 个模拟秒重算，与改动前一致（未观察到偏航延迟）。线程：稳定层在 FMM 工作线程中执行，状态只在所属线程交付最新结果时更新，`resetWindow`/换路线时清空。依赖：只用已有 Boost.Geometry R*-tree。A、B 契合度均为“高”。
+- 局限：漂移为模拟模型（非真实 GNSS），定位精度由模型报告；单一数据集与 7 条路线；无人工标注道路真值，以规划路线为真值；未测拐入平行支路时偏航的最坏时延（只测了垂直拖离）。没有试验“原参数 + 稳定层”的组合（不在入选范围）。
+- Navit：0.5.7 `libnavit_core.so` 含 tracking 属性 `route_pref`、`angle_pref`、`connected_pref`、`offroad_limit_pref`，说明 Navit 的吸附也有路线/方向/连通偏好（与 B 思路相近，算法不同）；无源码无法同口径计时与逐点比对，见 `NAVIT-20261203-1-map-matching-01`。
+- AI 推荐：B。展示时间：2026-12-03。
+
+#### 5. 最终确认
+
+- 组员 1 于 2026-12-03 最终选择原文：“选 B”。理由（AI 推荐，组员未另述）：错路率 3.13% 对基线 7.17%、A 11.13%，7 条路线均最低；耗时、内存与基线相同；回归与真实偏航重算不变。
+- 正式入口：`NavigationWorkflowLive` 创建 `FmmMapMatcher` 后固定 `setAdaptiveError(FmmAdaptiveError{})`、`setRouteSnap(true)`；`LiveNavigationOptions::matching` 默认 candidates 48、reverseTolerance 0.5；每个定位点经 `requestMatch(request, horizontalAccuracyM)` 传入报告精度。地图页 `SimulatedDrive` 与真实定位共用该路径。
+
+#### 6. 清理与复验
+
+- 删除（按第 3 节清单）：`LiveNavigationOptions::MatchTuning` 中的试验开关 `adaptiveError`、`routeSnap` 及只在关闭自适应时才用到的 `radiusM`、`gpsErrorM`（组合 A 已包含在 B 中，不存在 A 独有代码；“只开 A 不开稳定层”的可选路径随开关一并删除）；`tests/MatchingTrial.cpp` 与 CMake 目标 `p1-matching-trial`。保留：共享与 B 的全部实现（`reverseTolerance`、`FmmWindowParameters`、`FmmAdaptiveError`/`adaptiveWindowParameters()`、`RouteSnapPrior.*`、`RouteProgress` 新字段）。`FmmMapMatcher::setRouteSnap/setAdaptiveError` 作为 3 号匹配器的配置接口保留（默认关闭，供无路线的批量匹配与 `FmmTests` 使用）。
+- 清理后复验发现的缺陷与修正：`realDriveReroute(wuhan-xudong)` 失败（第 5 个定位点匹配点距路线 15.87 m > 15 m）。原因：模拟接收机报告精度约 4 m，自适应 σ 夹到 5 m，稳定层门限 2.5σ = 12.5 m 小于偏航阈值 15 m，GPS 偏差 15.4 m 时稳定层放手、FMM 点漏出。（试验中 B 的这一缺陷已存在，但 7 条新加坡路线和该用例在固定 σ 10 m 的迭代 1 中未暴露。）修正：稳定层使用 σ ≥ 8 m（`kRouteSnapMinSigmaM`，门限 ≥ 20 m），FMM 自身的自适应 σ 不变；新增单元断言。
+- 修正后的 B 用同一 7 条路线、两档漂移、两个种子复测（临时试验程序放在项目外，用完即删；CMake 已还原）：错路率 default 1.54% / urban 3.75% / 合计 **2.64%**（试验中 B 为 3.13%），跳变 120，最长连续错路 9 s，误重算 10 次，每点耗时中位约 260 ms；原始数据 `post-cleanup/`。清理后默认路径对 `thomson-n2s`、`toapayoh-w2e` 的结果与试验中 B 逐项一致（σ 下限修正前），确认正式路径即 B（`post-cleanup/runs-default.csv`）。
+- 引用检查：`src/`、`tests/`、`tools/`、`CMakeLists.txt` 中已无 `MatchingTrial`、`matching-trial`、`adaptiveError`/`routeSnap` 选项、`radiusM`、`gpsErrorM`。
+- 回归：根 CTest 30/30（`member3-live-geometry` 新增 `adaptiveMatchError`、`routeSnapPrior`）；真实 FMM `p1-live-navigation-tests` 35/35；`realDriveReroute` 武汉 + 新加坡 2/2（拖离后 4 个模拟秒重算并到达，与改动前一致）。
+- Navit：`NAVIT-20261203-1-map-matching-01`，受阻未测（无源码）。
+
+### DEC-20261202-1-guidance-maneuver-01：导航语音引导的转弯（机动点）识别
+
+#### 1. 背景与约束
+
+- 发起：2026-12-02（Asia/Shanghai），组员 1（本对话已确认“1”）。状态：**已完成**（Navit 对标受阻待补）。跨模块：引导文本进入 `NavigationSnapshot::guidance`（4 号契约字段，契约不改）与 5 号转向卡显示；语音为 1 号 LinuxVoiceAdapter/VoiceNavigationBridge。
+- 任务原文：“对语音播报进行更改，比如在转弯前提醒怎么转、转弯后提醒前行多少米后怎么转、在终点前播报即将到达终点、在行车模式下若有限速路段，还要播报前方路段限速多少等。”
+- 现状：`VoiceNavigationBridge` 只接 `NavigationController`，应用内未创建控制器，地图页模拟导航（`SimulatedDrive`）无播报；`NavigationSimulation::updateGuidance` 以折点方位差 ≥ 18° 判转弯（即候选 A 的做法）。
+- 跨组接口：X06（G6 引导事件）、X09（G10 语音）均未交付，本次不接外部组；限速数据为 OSM `maxspeed`（2 号导入已解析到 `RoadAttributes::maxSpeedKmh`，标准 OSM 与 OSMX 均保留），未标注不推测。
+- 基线：分支 `codex/member-1/assignment3-open-source` @ `77304d0`，工作区干净。
+
+#### 2. 全部候选与第一次选择
+
+| 组合 | 算法 + 数据结构 + 依赖 | 预期利弊（展示时，非实测） | 入选 |
+| --- | --- | --- | --- |
+| A 纯几何转角 | 每个路线折点前后两段的方位角差（Boost.Geometry geographic azimuth），无需路网拓扑 | 最简单；弯道会误报转弯 | 是 |
+| B 路网拓扑 + 转角 | RoadModel R*-tree 把折点对回 OSMX 节点/道路；只在真实路口（无向相邻 ≥ 3）判转弯，方位角取路口前后约 20 m；道路名、限速来自道路属性 | 弯道不误报；需节点邻接（反向）表 | 是 |
+| C 移植 Navit 规则 | 参照 Navit `navigation.c`（路口其他道路、道路等级、角度阈值） | 本机无 Navit 源码，需另取 GPL-2.0 源码并处理许可证与耦合，工作量最大 | 否 |
+
+- 播报时机（各组合相同）：转弯前 500/200/50 m、转弯后“沿某路行驶 X 米后…”、终点前 100 m“即将到达”、行车模式进入 `maxspeed` 路段播报限速。
+- 同时展示“忽略：仅本次只做 B”。组员 1 于 2026-12-02 选择原文：“B 路网拓扑+转角（推荐）,A 纯几何转角”。
+
+#### 3. 实现范围与实测方法
+
+- 共享（两组合相同，最终保留）：`src/app/guidance/RouteGuidance.{h,cpp}` 的路线标注（折点 → RoadModel `snap` R*-tree ≤ 0.5 m → OSMX 有向边 → 道路名/`maxSpeedKmh`；非节点端点沿用相邻段道路）、沿线里程（Boost.Geometry Vincenty）、转角分级（< 20° 直行；20–45° 稍向；45–120° 转；120–160° 急转；≥ 160° 掉头）、限速区间；`src/app/guidance/GuidanceAnnouncer.{h,cpp}`（播报调度）；`SimulatedDrive` 接入（转向卡同源、`announcement` 信号、`navigationRerouteRequested` 播偏航）；地图导航栏“播报：开/关”；`MainWindow` 把播报交给 `VoiceNavigationBridge::announce`；`tests/GuidanceScenarios.h`（带标注合成场景）。
+- A 专属：`RouteGuidance.cpp` 的 `geometricManeuvers()`。B 专属：`reverseIndex()`（反向边索引，按数据集缓存）、`junctionsOf()`、`topologyManeuvers()`（`routeJunctionVertices()` 同时供试验统计）。
+- 试验开关与试验专属文件：`ManeuverBackend` 枚举、`backendName()`、`backendFromEnvironment()`（环境变量 `P1_GUIDANCE_BACKEND=geometric|topology`，默认 topology）；`tools/trials/GuidanceTrial.cpp` 与 CMake 目标 `p1-guidance-trial`。
+- 试验中对 B 的修正（均因实测发现正确性缺口，按第 7.3 节“先修复候选”）：①沿同一道路（同 way 或同名）穿过路口且 < 45° 不算机动（合成 S7 误报 5 → 0）；②路口方位窗口改为“到相邻路口距离，≤ 20 m”，5 m 内才合并（真实路网错位路口“左转随后右转”原被抵消：武汉 A≥45° 路口转弯 B 漏 62 → 2）；③非路口处换到另一条道路且 ≥ 45° 也算机动（网格重算路线的直角拐角原无提示）。共享修正：节点查找由 `OsmxDataset::nearestNode` 网格扫描改为 RoadModel R*-tree（两组合同时受益；每路线中位耗时武汉 4.8 → 0.11–0.18 ms、新加坡 52 → 0.19–0.49 ms）。
+- 环境：Ubuntu 24.04.5 LTS（本机桌面，非统一 VM）、i7-13620H 8 线程、9.7 GiB；GCC 13.3.0、CMake 3.28.3、Qt 6.4.2、Boost 1.83.0；Release；单线程。
+- 数据：①合成 7 场景（S1 网格左转再右转、S2 弯曲道路无路口、S3 直行穿过 3 个路口、S4 Y 形岔路靠右、S5 分隔道路左转、S6 向右急转 140°、S7 弯路带支巷），期望共 5 个机动点；匹配规则：±30 m 且同侧。②真实：湖北导入缓存（`hubei-261109.osm.pbf`，武汉 30.593°N 114.305°E 半径 3 km）与新加坡导入缓存（`singapore.osm.pbf`，1.300°N 103.845°E 半径 3 km），行车模式，种子 20261202 随机节点对（直线 1–4 km），各 100 条可达路线。
+- 计时：每条路线每组合预热 1 次后计 1 次（`QElapsedTimer`），报告中位数/P95；B 首次调用（含反向索引构建）单列；内存报告反向索引字节数（计算值）与试验进程峰值 RSS（含数据集，非算法独占）。原始数据：`docs/benchmarks/trials/DEC-20261202-1-guidance-maneuver-01/`（`summary.txt`、`synthetic.csv`、`real-*.csv`、`disputed-*.csv`）。
+
+#### 4. 实测指标与已有模块契合度
+
+| 指标 | A 纯几何转角 | B 路网拓扑 + 转角 |
+| --- | --- | --- |
+| 合成：精确率 / 召回率 / 动作类型一致 | 5/28 = 0.18 / 5/5 / 5/5（S2 误报 14、S7 误报 9） | 5/5 = 1.00 / 5/5 / 5/5 |
+| 武汉 100 条（503 km）：每公里机动点 | 2.22 | 1.76 |
+| 武汉：非路口处机动点 | 216（19.4%，含 B 认可的 3 个换路直角） | 3（0.3%，均为换路直角） |
+| 新加坡 100 条（360 km）：每公里机动点 | 3.57 | 2.25 |
+| 新加坡：非路口处机动点 | 391（30.4%） | 24（3.0%，均为换路直角） |
+| 互证：B 的 ≥ 45° 转弯被 A 同侧报告 | — | 武汉 741/741、新加坡 646/648 |
+| 互证：A 在路口的 ≥ 45° 转弯 B 未报告 | — | 武汉 2/770（同一 3 m 错位，5 m 内合并）、新加坡 4/624 |
+| 每路线耗时中位 / P95（ms） | 武汉 0.113 / 0.216；新加坡 0.191 / 0.344 | 武汉 0.181 / 0.342；新加坡 0.492 / 0.801 |
+| 吞吐（路线/秒） | 武汉 8100；新加坡 5061 | 武汉 5332；新加坡 2002 |
+| 预处理 | 无 | 首次调用含反向索引：武汉 0.38 ms、新加坡 1.19 ms |
+| 额外内存 | 无 | 反向索引 武汉 0.16 MiB、新加坡 0.80 MiB（计算值）；试验进程峰值 RSS 83.9 MiB（含两地路网） |
+| 限速覆盖（共享） | 武汉 0%（3 km 内无 maxspeed）；新加坡 97.1% | 同左 |
+
+- 真实路网没有人工标注真值：“非路口机动点”中，除换路直角外均是道路自身弯曲（示例见 `summary.txt`），驾驶者无可选道路；互证项以对方结果为参照，存在偏向，仅作一致性说明。
+- 契合度（标准：契约改动、回归、线程/资源、依赖）：两组合都不改公共契约，接入点相同（`SimulatedDrive` → `NavigationSnapshot::guidance` 与语音桥）；回归：B 默认下根 CTest 29/29（首轮 `-j4` 下 `voice-adapter` 偶发失败、单独重跑通过，与本次无关）、真实 FMM `p1-live-navigation-tests` 32/32；A（`P1_GUIDANCE_BACKEND=geometric`）下 business/simulation/ui 3/3。线程：均为纯函数；B 的反向索引为按数据集缓存的不可变对象，互斥量保护，路网释放后随弱引用失效。依赖：均只用已有 Boost.Geometry/RoadModel/OSMX。契合度均为“高”。
+- 网格场景全链路（真实 FMM、拖离路线重算）两组合播报一致：“开始导航，全程600米，沿当前道路行驶550米后到达目的地 / 您已偏离路线，正在重新规划 / 已为您重新规划路线，全程650米 / 前方140米右转 / 前方路口右转 / 沿当前道路行驶400米后到达目的地 / 即将到达目的地 / 您已到达目的地，本次导航结束”。
+- Navit：0.5.7 仅有发行包、无源码，`navigation.c` 机动点生成无法同口径计时或逐条比对，受阻待补，见 `NAVIT-20261202-1-voice-guidance-01`。
+- AI 推荐：B。依据：合成精确率 1.00 对 0.18；真实路网中 A 有 19–30% 的提示落在无岔路的弯道上，会造成频繁误播；B 的耗时虽为 A 的 1.6–2.6 倍，但每条路线 < 1 ms，只在开始与重算时计算一次。
+
+#### 5. 最终选择、清理与复验
+
+- 组员 1 于 2026-12-02 最终选择原文：“选 B”。理由（AI 推荐，组员未另述）：合成精确率 1.00 对 0.18；真实路网 A 有 19–30% 的提示落在无岔路弯道；B 每路线 < 1 ms。
+- 删除（按第 3 节清单）：`RouteGuidance.cpp` 的 `geometricManeuvers()`；`ManeuverBackend` 枚举、`backendName()`、`backendFromEnvironment()` 与环境变量 `P1_GUIDANCE_BACKEND`；仅供试验统计的公开函数 `routeJunctionVertices()`（路口判定保留为内部 `junctionsOf()`）；`tools/trials/GuidanceTrial.cpp` 与 CMake 目标 `p1-guidance-trial`（`tools/trials/` 为本次新建，已一并删除）。`buildRouteGuidance()` 去掉后端参数。
+- 保留：共享标注/限速/转角分级、B 的 `reverseIndex()`/`junctionsOf()`/`topologyManeuvers()`、`GuidanceAnnouncer`、`SimulatedDrive` 接入与导航栏“播报”开关、`MainWindow` 语音接线、`tests/GuidanceScenarios.h`（改作回归数据）。`NavigationSimulation::updateGuidance()`（5 号既有代码，本次之前即为折点方位差做法）未删：其结果在 `SimulatedDrive` 中被方案 B 的引导覆盖，只在 5 号自有演示中使用，是否改由方案 B 生成请 5 号评审。试验原始数据保留在 `docs/benchmarks/trials/DEC-20261202-1-guidance-maneuver-01/`。
+- 引用检查：`src/`、`tests/`、`tools/`、`CMakeLists.txt` 中已无 `ManeuverBackend`、`P1_GUIDANCE_BACKEND`、`geometricManeuvers`、`GuidanceTrial`。
+- 清理后复验：新增 `navigation-guidance` CTest（`tests/GuidanceTests.cpp`：7 个合成场景逐一与期望一致、道路名与 maxspeed 区间、取整与转角分级、播报顺序与紧急标记、近转弯起步）；根 CTest 30/30；真实 FMM `p1-live-navigation-tests` 32/32（全链路断言“开始导航 / 偏航 / 重新规划 / 前方路口右转 / 即将到达 / 到达”）；`business-workflow` 的 `mapNavigateGpsAndDrag` 经真实 `VoiceService`（Piper 写 WAV）确认播报到达语音桥。性能（`realRoutesTiming`，同种子同选取，`post-cleanup.txt`）：武汉中位 0.16 ms、P95 0.29 ms，新加坡中位 0.47 ms、P95 0.73 ms，首次调用 0.34/1.27 ms；每公里机动点 1.755/2.253，与试验中 B 完全一致，确认正式路径即方案 B。
+
 ## 单次抉择模板（复制后填写，模板不是实际记录）
 
 ### DEC-YYYYMMDD-成员编号-主题-序号：模块名称
@@ -583,6 +719,21 @@
 - 完成状态：策略已确认并落地，标 **已确认**；因未做 2–3 种试验对比，
   按 7.3 不标"已完成"（"已完成"要求确认、清理、复验三项齐备且包含试验流程）。
   待第 3 次作业实现状态机并用真实/更完整的匹配结果复核后，再新建关联记录结案。
+
+#### 补充（2026-12-02，组员 1 授权修改 3 号实现）：重算起点改为“沿当前有向边向前接入”
+
+- 背景：真实湖北路网上把模拟车辆拖离路线并保持静止时，重算 5 次被“当前位置无法正向接入重算路线”拒绝（每次 10 s 冷却），约 54 个模拟秒才生效。临时诊断（未提交）：重算起点取匹配点最近的路网节点，静止车辆的匹配方向在双向道路两条有向边间翻转，新路线从车辆身后出发或需掉头时 `describeEntry()` 找不到向前接入方式（接入前缀为空）。AI 先误判为“后退 > 1 m”门槛，诊断后更正，未改该门槛。
+- 组员 1 确认原文：“改重算起点”。
+- 改动：`NavigationWorkflowLive.cpp` 新增 `forwardPlan()`：新路线 = 车辆当前匹配的有向边 + 从该边终点出发的 A*（`planFromNode()`，`NavigationRuntime.h`）；失败时回退原 `planOnSnapshot()`。偏离 > 15 m 持续 ≥ 3 s、重算间隔 10 s、在途不重复、反向有向边拒绝、后退 1 m 门槛、60 m 接入窗口均不变；不新选算法（A*、FMM 不变），按第 7 节“修复不触发”处理。
+- 已知影响：若最短路需要掉头，新路线会先沿当前边到下一个节点再掉头（路网无转向限制，原规划同样如此）；继续沿原方向行驶而不掉头的车辆仍会被拒绝并在 10 s 后重试（与原规则一致）。
+- 验证：新增 `rerouteStartsOnCurrentEdge`（车辆在双向平行路西行后停在刚越过的节点之后；旧起点规则下该用例失败于“当前位置无法正向接入重算路线”，新规则通过，3/3），已加入 `member3-live-fmm`；3 号既有连续导航用例全过（`p1-live-navigation-tests` 33/33）；真实湖北 `realDriveReroute`：拖离路线 4 个模拟秒后重算生效、0 次拒绝（原 54 s、5 次），两次运行一致。**需 3 号评审**（3 号为主责；4 号偏航策略阈值未动）。
+
+#### 补充 2（2026-12-03，组员 1 反馈“当我使当前位置点偏离之后一直没有规划出新的路线”）：连续匹配的 UBODT 阈值
+
+- 现象（新加坡 Toa Payoh）：地图上没有匹配车辆、偏离后不重算。实测原因：连续导航沿用批量匹配的 UBODT 阈值 2000 m，新加坡稠密路网上表为 975 MB、生成约 70 s；`fmm` 每个定位点都重新加载该表，单次 11.0 s（超过 1 Hz 定位间隔与 10 s 匹配超时），结果全部超时或因已有更新定位点而被丢弃，因此既无匹配位置也无偏航判定。
+- 实测（同一新加坡临时路网，单次 `fmm`，5 点轨迹，匹配结果五档一致）：2000 m CSV 975 MB / 11.0 s / 1.6 GB；2000 m 二进制 839 MB / 6.8 s；1000 m 二进制 281 MB / 2.2 s；500 m CSV 86 MB / 0.94 s、二进制 74 MB / 0.58 s；300 m CSV 34 MB / 0.39 s、二进制 29 MB / 0.23 s。二进制需改写 3 号逐行校验 CSV 的资源封存，故保持 CSV。
+- 改动：`prepareMatchingNetwork()`、`generateUbodt()`、`sealMatchingAssets()` 增加阈值参数（默认 2000 m，批量匹配与 3 号直接调用不变）；`LiveNavigationOptions::ubodtDeltaM = 300`（连续导航）。`SimulatedDrive` 在 2×/4× 时每真实秒只发 1 个定位点（时间戳间隔 = 倍速 × 1 s，上限 4 s，低于 5 s 断档阈值）。不改算法与公共契约；连续 1 Hz 定位点相距几十米，300 m 足够覆盖相邻点间的路网转移；瞬移（拖动）超过 300 m 路网距离时，含跳变的窗口可能暂时无匹配，直到旧点移出窗口。
+- 验证：`realDriveReroute`（湖北徐东 + 新加坡 Toa Payoh，均不设 P1_FMM_*）：新加坡 UBODT 0.21 s、单点匹配 112 ms，武汉 28 ms / 22 ms；两地拖离路线 4 个模拟秒后重算、0 次拒绝、到达；`p1-live-navigation-tests` 33/33；根 CTest 30/30。**需 3 号评审**（批量匹配阈值未动）。
 
 ### 2026-11-01：三号算法来源与进程适配（DEC-20261101-3-open-source-01）
 

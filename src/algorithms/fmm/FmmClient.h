@@ -51,6 +51,9 @@ struct FmmConfig {
     FmmUnits units = FmmUnits::Metres;
     int candidates = 8;
     double radius = 300, gpsError = 50; // same units as network, NOT degrees
+    // FMM --reverse_tolerance: share of an edge a vehicle may move backwards on
+    // it at no cost (GPS jitter on two-point edges). 0..1, upstream default 0.
+    double reverseTolerance = 0;
     int timeoutMs = 30000;
     bool collectLoadTiming = false;
     std::shared_ptr<const FmmResourceSeal> resources;
@@ -81,10 +84,18 @@ struct FmmResult {
 
 using FmmCancellation = std::shared_ptr<std::atomic_bool>;
 
+// Per-window override of FmmConfig::gpsError / radius (network units), e.g. from
+// the reported GPS accuracy (DEC-20261203-1-map-matching-01). Avoids copying the
+// config (its p0EdgeIds table covers the whole network).
+struct FmmWindowParameters {
+    std::optional<double> gpsError, radius;
+};
+
 // Blocking batch entry, call from a worker. Copies/config snapshots belong to
 // the caller; no FMM library/Qt GUI object is shared with the child process.
 FmmResult runFmm(const FmmConfig&, const std::vector<FmmPoint>&,
-                 const FmmCancellation& cancel = {}, const FmmAuditRequest& audit = {});
+                 const FmmCancellation& cancel = {}, const FmmAuditRequest& audit = {},
+                 const FmmWindowParameters& window = {});
 // Strict parser for the selected pinned FMM CSV fields, also used in tests.
 FmmResult parseFmmOutput(const QByteArray&, std::size_t expectedPoints);
 bool parseFmmLineString(const QString&, std::vector<FmmPoint>&);

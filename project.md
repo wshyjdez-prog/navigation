@@ -1,6 +1,14 @@
 # P1 Linux 导航应用：总体规划与实现状态
 
-最后更新：2026-12-01（Asia/Shanghai）。组员：1、2、3、4、5。
+最后更新：2026-12-03（Asia/Shanghai）。组员：1、2、3、4、5。
+
+当前车辆图标修复（2026-12-03，1 号跨模块，影响 3/4 号）：FMM 单次耗时超过定位间隔时车辆图标永不出现（只发布“属于最新定位点”的结果）；新增仅供显示的 `displayMatch`/`navigationPositionUpdated`，偏航与重算仍只用最新定位点的结果。定位位置改用蓝色导航位置图标（取代起点 A）。详见下方记录。
+
+当前定位按钮增量（2026-12-03，1 号跨模块，主责 4/5 号）：地图右下角新增“定位到我的位置”，先用 GeoClue2，失败或无权限时用 IP 定位（ipapi.co → ipinfo.io，城市级），地图居中；系统定位显示位置与精度圈，IP 定位直接设为起点（不显示范围）。本机 GeoClue2 被拒，IP 定位约 1.1 s 成功。详见下方 2026-12-03 定位按钮记录。
+
+当前真实定位增量（2026-12-03，1 号跨模块，主责 4 号）：地图页导航栏可选“真实定位（GeoClue2）”，接入 4 号 `GeoClue2LocationSource`，走与模拟相同的 FMM 匹配/偏航/引导链路；同时修正该适配器的会话判定缺陷（GetClient 回复总被丢弃、永远 10 s 超时，从未取得过位置）。本机 GNOME 定位服务关闭，实测得到“定位权限被拒绝”，真实位置未取得。详见下方 2026-12-03 真实定位记录。
+
+当前地图匹配增量（2026-12-03，1 号授权跨模块修改；主责 3 号，影响 4、5 号）：新加坡高密度路网连续匹配常错到平行道路，按 AGENTS 第 7 节试验 A/B 后选定 **B**（自适应 gps_error + 48 候选 + reverse_tolerance + 路线先验/航向/滞回稳定层），已清理试验开关与试验程序。新加坡 7 条路线 5752 点错路率：基线 7.17% → 正式 2.64%，耗时不变（约 260 ms/点，受 fmm 每点重载 UBODT 限制）。详见下方 2026-12-03 记录、`DEC-20261203-1-map-matching-01`、`NAVIT-20261203-1-map-matching-01`。
 
 当前第三次作业开源化增量（2026-12-01，1 号授权跨模块修改；主责 2、3、4 号）：涉及对外接口且原为手写的算法改用开源实现，公共契约不变——偏航距离/沿线里程改为 Boost.Geometry R*-tree + `closest_points`（`src/algorithms/progress/`，`DEC-20261201-1-route-progress-01`）；导航五态与偏航去抖改为 Boost.MSM（`src/navigation/fsm/`，`DEC-20261201-1-nav-fsm-01`）；`GeoProjector` 改为 Boost.Geometry srs 横轴墨卡托并新增 `inverse()`（`DEC-20261201-1-geo-projector-01`）。2 号离线包安装暂存改为 libarchive 安全写入（新增 `libarchive-dev` 依赖，`DEC-20261201-1-offline-package-01`），不替代 G7/X07。Navit 对标受阻/不适用（`NAVIT-20261201-1-open-source-swap-01`）。未提交。
 
@@ -184,10 +192,10 @@ FFI 是 PDF 明确要求，不能因主体为 C++ 就静默省略；1、4 号与
 | 第二次作业应用集成 | 1 汇总，2/3/4/5 协作 | 进行中 | 五人源码已共同装配，Ubuntu CTest 17/17、Wayland UI 13/13、OSMX 页面4/4；真实 A* 桥与 FMM 调用层进入根构建。算法调用页/监控和生产数据转换未贯通；见 docs/assignment-2-team-integration.md |
 | 窗口/导航/主题/公共组件基线 | 1 | 已完成（基础子项） | 真实 Wayland 桌面启动、屏幕适配、主题/组件与文件选择回传通过；源码、双平台测试、实际桌面截图与安装入口见框架说明；不包含真实导入和完整缩放验收 |
 | 数据导入/StorageAdapter/离线包 | 2（1 号整合） | 进行中 | 标准 OSM/PBF 与 OSMX 均进入根工程，Ubuntu 导入/缓存/重开测试通过；真实 OSMX 样例本次缺失跳过，完整存储及 G7/X07 离线包仍待办。**2026-11-11**：标准 OSM 改为 libosmium 提取 POI/道路/面（schema 2，POI 不上图），云端容器根 CTest 19/19；统一虚拟机复验、真实 PBF、Navit 对标（NAVIT-20261111-1-osm-feature-import-01）未完成，旧缓存需重新导入，见 docs/osm-import.md。**2026-12-01**：StorageAdapter 存储 PAL 已实现（SQLite 用户数据 + 本地文件系统离线包、随应用安装分发、用户偏好/收藏/历史），本机 Qt 6.11 预检 20/20、0 warning、安装与 CLI 冒烟通过；统一 Ubuntu 复验未执行，G7/X07 下载/更新协议仍待确认，见 docs/storage-adapter.md；**2026-12-01**：安装暂存改为 libarchive 安全写入（1 号授权，`DEC-20261201-1-offline-package-01`），`storage-adapter` 19/1 跳过 |
-| C++ A*/HMM/性能页 | 3（1/4 号整合） | 进行中（第三次作业独立审核 PASS WITH NOTES） | 连续 FMM、同一触发帧的匹配起点、有向入边重算及资源恢复已验收。Ubuntu 根 CTest 23/23、独立算法 5/5、连续导航 3/3；实采定位和真实湖北连续导航待验收；**2026-12-01**：偏航距离/沿线里程改为 Boost.Geometry R*-tree（1 号授权，`DEC-20261201-1-route-progress-01`），回归 6/6 含真实 FMM |
+| C++ A*/HMM/性能页 | 3（1/4 号整合） | 进行中（第三次作业独立审核 PASS WITH NOTES） | 连续 FMM、同一触发帧的匹配起点、有向入边重算及资源恢复已验收。Ubuntu 根 CTest 23/23、独立算法 5/5、连续导航 3/3；实采定位和真实湖北连续导航待验收；**2026-12-01**：偏航距离/沿线里程改为 Boost.Geometry R*-tree（1 号授权，`DEC-20261201-1-route-progress-01`），回归 6/6 含真实 FMM；**2026-12-03**：连续匹配改为方案 B（1 号授权，`DEC-20261203-1-map-matching-01`），新加坡错路率 7.17% → 2.64%，根 CTest 30/30、真实 FMM 35/35 |
 | LocationAdapter/导航/G6 联调 | 4 | 进行中 | 位置源契约、固定轨迹读取与 Mock 回放已完成；main（`9cc04b1`）Linux 复验通过（ctest 7/7）。**第二次作业对接层已交付（2026-11-01）**：`AsyncPlannerBridge`（QThread+Worker 线程化对接，落实契约"计算不阻塞 UI"）、`StubRoutePlanner`（确定性桩，延迟/失败/取消可注入）、`RecordingController`（验证桩）、`p1-planner-demo` 与 7 例集成测试；虚拟机实测 configure/build 零警告、全量 ctest **9/9**（新增 navigation-integration、navigation-planner-demo）。接口选择见 DEC-20261101-4-planner-bridge-interface-01（契约先行，3 号真实 A*/HMM 实现既定 `RoutePlanner` 接口即插即换）、DEC-20261101-4-async-model-01（本次忽略）。Navit 对标受阻未测（NAVIT-20261101-4-planner-bridge-01）。**第三次作业已交付（2026-11-26）**：`NavigationStateMachine` 五态状态机照契约第⑤节转换表逐条实现（requestId 单调生成、陈旧结果丢弃、stop 静默、引导推进、剩余距离/时长推算），`OffRouteDetector` 落实第⑥节策略（>15 m 且 ≥3 s ≥3 帧判偏航；重算 10 s 最小间隔、在途单请求、按样本时间戳）；补定阈值见 `DEC-20261126-4-state-machine-01`（到达 25 m、定位丢失 30 s 中止、精度 >50 m 不参与判定、回归对称判定）；`GeoClue2LocationSource`（src/pal/linux/location，权限拒绝/服务不可用可验证，Qt6::DBus 缺失自动跳过）。虚拟机全新构建 0 错误、根 CTest 全绿 25/25（新增 navigation-state 30 例 / navigation-state-demo / navigation-geoclue2）；**2026-12-01 已对齐新 main 复验**：rebase 到 3d2b513（新提交 528dee3），全新构建 212 目标 0 错误、全量 CTest 26 项（导航相关 14/14 全过；voice-adapter 冷启动超时为 1 号模块既有 flake，复跑通过）；并完成 1 号 roadmodel 开源化的评审（通过，无阻塞，见 2026-12-01 记录）。缺口：GeoClue2 真实取位需第 4 次真机联调，G6 正式联调报告属第 4 次，1 号语音桥接接入实测待集成。；**2026-12-01**：五态与偏航去抖改为 Boost.MSM、`GeoProjector` 改为 Boost.Geometry srs（1 号授权，`DEC-20261201-1-nav-fsm-01`、`DEC-20261201-1-geo-projector-01`），转换表与阈值不变，导航回归 Release 16/16、Debug 5/5 |
 | LinuxRenderer/地图/仪表盘 | 5（1 号整合复验） | 进行中 | 异步 Qt 渲染与 MapPage 在统一 Ubuntu 测试和真实 Wayland 首帧/截图通过；输入仍为 Mock，真实数据、仪表盘及 OpenGL ES 未验收。**2026-11-11**：金字塔瓦片增加分级面名称（方案 A，DEC-20261111-1-area-labels-01），根 CTest 19/19；Navit 渲染对标受阻（NAVIT-20261111-1-area-labels-01）；同日修复拖动/缩放边缘空白（方案 A 外扩帧+渐进+粗底图，DEC-20261111-1-edge-loading-01）；新增地图清晰度高/中/低（NAVIT-20261111-1-map-clarity-01）。**2026-12-02**（1 号跨模块）：地图“导航”按钮与 GPS 漂移模拟点；模拟导航改为“真值 → 模拟 GPS → 连续 FMM 匹配 → 偏航重算”，车辆显示匹配位置，拖动可离开道路模拟偏航，见同日两条记录 |
-| LinuxVoiceAdapter/用户页面 | 1，2/4 配合 | 进行中（语音 PAL 已实现并测试） | 2026-11-23：Piper+Vosk、C ABI/FFI、生命周期、麦克风探测/同意、语音页、导航桥接，CTest voice-* 3 项通过（DEC-20261123-1-voice-backend-01）。待：真人语音/扬声器实测、接入 4 号真实状态机、Navit espeak-ng 命令行补测（NAVIT-20261123-1-voice-01）、Flatpak 构建；用户页面（收藏/历史/偏好）属第 4 次 |
+| LinuxVoiceAdapter/用户页面 | 1，2/4 配合 | 进行中（语音 PAL 已实现并测试） | 2026-11-23：Piper+Vosk、C ABI/FFI、生命周期、麦克风探测/同意、语音页、导航桥接，CTest voice-* 3 项通过（DEC-20261123-1-voice-backend-01）。**2026-12-02**：地图页模拟导航接入语音引导（转弯前后、即将到达、行车模式限速、偏航），转弯识别经 A/B 对比选定方案 B（`DEC-20261202-1-guidance-maneuver-01`），见同日记录。待：真人语音/扬声器实测、接入 4 号真实状态机、Navit espeak-ng 命令行补测（NAVIT-20261123-1-voice-01）、Flatpak 构建；用户页面（收藏/历史/偏好）属第 4 次 |
 | Linux 发布与最终材料 | 全员，1 汇总 | 未开始 | 逐次收集运行证据、G6 报告和 3–5 分钟视频 |
 
 第一次作业 1 号当前结论（2026-10-26）：核心框架与公共组件开发、Linux 程序及设计/构建材料已完成，可交接其他成员；完整个人验收与团队交付尚未收尾。完整人工键盘、高 DPI/200% 字号属于 design.md 的补验项，其他成员构建复现属于团队环境约定；二者不应混同为任务书新增的独立硬性评分项。真实解析/保存由 2 号实现，1 号在其交付后装配总工程并配合完整导入演示。当前源码尚未提交/推送，不能把核心完成等同为已正式交付。验收依据与剩余事项见日志 `20261026-174106-member1-native-ui-07`（现合并于重要记录对话 4）及对应验收文档。
@@ -631,3 +639,105 @@ Navit 对标报告 ID、双方基线、主要差异、限制/未测或不适用�
 - 限制：拖动是瞬移，HMM 窗口仍含旧点时，首批新点可能被匹配到最近可达节点（实测偏差约 48 m，单行道逆向一侧约 144 m）；地图视角不跟随车辆；匹配轨迹线按匹配点顺序连线，瞬移时会画出跨越非道路的直线；未实现隧道失锁；用户在算法页停止/回放时地图页模拟导航会随之停止。
 - 下一步：3、4、5 号评审；统一 VM 复验（需按 `tools/build-fmm-backend.sh` 准备 FMM）；可选：车辆跟随视角、拖动时按速度上限插值以减轻瞬移对 HMM 的影响、补交互延迟计时。
 - 记录：`NAVIT-20261202-1-sim-drive-fmm-01`、AI 日志 36。
+
+### 2026-12-02：导航语音引导——转弯前后、即将到达、行车模式限速（1 号）
+
+- 负责人：1（LinuxVoiceAdapter 与应用框架）；引导文本进入 `NavigationSnapshot::guidance`（4 号契约字段，契约未改）并显示在 5 号转向卡。**需提示 4、5 号评审。** 状态：**进行中**——功能、方案对比与复验完成；真实声卡出声、统一 VM 复验与 Navit 对标未完成；未提交。
+- 用户要求原文：“对语音播报进行更改，比如在转弯前提醒怎么转、转弯后提醒前行多少米后怎么转、在终点前播报即将到达终点、在行车模式下若有限速路段，还要播报前方路段限速多少等。”
+- 能力：地图页“导航”开始即播“开始导航，全程 X，沿某路行驶 X 后左转”；转弯前 500/200 m 播“前方 X 米左转，进入某路”，50 m 内“前方路口左转”（打断），两次转弯相距 ≤ 120 m 加“随后右转”；转弯后下一转弯尚远时“沿某路行驶 X 米后右转/到达目的地”；剩余 100 m“即将到达目的地”；到达“您已到达目的地，本次导航结束”；偏航“您已偏离路线，正在重新规划”，重算后“已为您重新规划路线……”；行车模式下将进入或已处于 `maxspeed` 路段时“前方路段/当前道路限速 X 公里”。转向卡与播报同源。导航栏新增“播报：开/关”。
+- 代码/入口：`src/app/guidance/RouteGuidance.{h,cpp}`（路线标注：RoadModel R*-tree 对回 OSMX 节点 → 有向边 → 道路名/`maxSpeedKmh`；方案 B 机动点；限速区间）、`src/app/guidance/GuidanceAnnouncer.{h,cpp}`（播报调度，纯逻辑）；`SimulatedDrive`（每条路线生成引导计划，匹配位置驱动播报，`announcement` 信号，`navigationRerouteRequested` 播偏航）；`MapView.cpp` 导航栏开关；`MainWindow.cpp` 把播报交给 `VoiceNavigationBridge::announce()`。
+- 关键算法抉择：`DEC-20261202-1-guidance-maneuver-01`。组员选 A 纯几何转角、B 路网拓扑+转角试验；合成 7 场景精确率 A 0.18、B 1.00（召回均 5/5）；真实武汉/新加坡各 100 条行车路线，A 有 19.4%/30.4% 的提示落在无岔路弯道，B 为 0.3%/3.0%（均为换路直角）；耗时 A 0.11/0.19 ms、B 0.18/0.49 ms（中位）。组员最终原文“选 B”；A、`P1_GUIDANCE_BACKEND` 开关、试验程序已删除，清理后复验结果与试验一致。试验中对 B 做了三处正确性修正与一处共享提速（节点查找改 R*-tree，每路线 52 → 0.5 ms 以内），详见决策记录。
+- 接口与数据约定：公共契约未改；限速只取 OSM `maxspeed`（2 号导入已解析，标准 OSM 与 OSMX 一致），未标注不推测；距离 < 200 m 取整到 10 m，否则 50 m。第 3 节：X06（G6 引导事件）、X09（G10 语音）未交付，本次不接外部组。
+- 测试：新增 `navigation-guidance`（`tests/GuidanceTests.cpp` + `tests/GuidanceScenarios.h`：7 场景逐一与期望一致、道路名与限速区间、取整与转角分级、播报完整顺序与紧急标记、近转弯起步；可选 `realRoutesTiming` 需 `P1_GUIDANCE_REAL`）；`mapNavigateGpsAndDrag` 增加开始播报、播报开关、经真实 `VoiceService`（Piper 写 WAV）到达语音桥的断言；`simulatedDriveMatchesReroutesAndArrives`（真实 FMM）断言完整播报序列。根 CTest 30/30；真实 FMM `p1-live-navigation-tests` 32/32。本机 Ubuntu 24.04.5、Qt 6.4.2、GCC 13.3.0，Release，0 警告。
+- Navit：`NAVIT-20261202-1-voice-guidance-01`——每路线引导计算武汉中位 0.16 ms、新加坡 0.47 ms；Navit 0.5.7 无源码，受阻未测。
+- 限制：本机无声卡，未听实际出声；武汉市区 3 km 内没有 `maxspeed` 标签（湖北全省 278374 条道路中 4454 条有），限速播报主要在新加坡数据上体现；环岛、高速出入口、车道级“靠左/靠右”未单独识别（按转角分级播报）；`NavigationSimulation::updateGuidance()`（5 号既有，折点方位差做法）仍在 5 号自有演示中使用，地图页导航已被方案 B 覆盖；暂停时播报不推进（匹配位置不变）。
+- 下一步：4、5 号评审；真机声卡/扬声器试听；统一 VM 复验；取得 Navit 源码后补机动点对标；可考虑环岛与高速出口的专门提示。
+- 记录：`DEC-20261202-1-guidance-maneuver-01`（已完成）、`NAVIT-20261202-1-voice-guidance-01`、AI 日志 37；design.md v1.6；`docs/voice-adapter.md` 第 5 节已补充。
+
+### 2026-12-02：修复地图页导航找不到 FMM 导致“偏航后导航失效”（1 号）
+
+- 负责人：1（应用框架与 CMake；重算起点为组员授权修改 3 号实现）。状态：**已完成（本机）**；统一 VM 未复验；未提交。
+- 用户反馈原文：“我手动让位置点偏离路线后导航规划就失效了，修复这个问题”（截图状态栏：“地图匹配未成功：FMM 后端失败 · FMM 或 ubodt_gen 不可用 · 自动恢复次数已用完”）。
+- 根因：正在运行的 `build/p1-navigation` 环境中没有 `P1_FMM_EXECUTABLE`/`P1_UBODT_EXECUTABLE`，程序旁无 `../libexec`，`PATH` 中也没有 FMM，所以从导航开始就无法地图匹配（截图中没有车辆图标与橙色匹配轨迹）；偏航重算依赖匹配，拖离路线后自然无法重算。拖动本身不是原因。
+- 修复：`NavigationWorkflow::matchingBackend()`/`matchingBackendProblem()`（公开）按 环境变量 → `../libexec` → 构建时 `P1_FMM_BACKEND_DIR` → `PATH` 查找；新 CMake 缓存变量 `P1_FMM_BACKEND_DIR`（未设时取 `P1_FMM_EXECUTABLE` 所在目录；只设 `P1_FMM_EXECUTABLE` 会同时要求 3 号官方样例路径，故另设变量）。本机 `build/` 已用 `-DP1_FMM_BACKEND_DIR=/home/abt/fmm-backend/bin` 重新配置。找不到时 `SimulatedDrive` 开始即提示（导航栏“无法地图匹配：未找到 FMM 程序”，地图提示给出构建与配置方法），不再等三次准备失败。同时“您已偏离路线，正在重新规划”每次偏航只播一次（被拒绝的重算尝试不再重复播报）。README 与 `FMM_INTEGRATION.md` 已补配置说明。
+- 测试：新增 `matchingBackendLookup`（错误路径时报告缺少 fmm/ubodt_gen 与配置方法、模拟导航立即显示；配置了目录时找得到），已入 `business-workflow`；新增可选真实验收 `realDriveReroute`（`P1_REAL_MAP_CACHE`=湖北缓存，**不设 P1_FMM_* 环境变量**，靠应用自身查找）：徐东一带 2.1 km 行车路线，UBODT 准备 0.3–0.6 s，首批定位匹配在路线上，拖离路线约 150 m 后重算成功，松开后沿新路线 4× 行驶到达，全程播报正常。根 CTest 30/30；真实 FMM `p1-live-navigation-tests` 32/32。
+- 同日后续（组员 1 原文“改重算起点”，修改 3 号 `NavigationWorkflowLive.cpp`，**需 3 号评审**）：重算新路线改为“车辆当前匹配的有向边 + 从该边终点出发的 A*”（`forwardPlan()` / `planFromNode()`，失败回退原做法），阈值与拒绝规则不变。真实湖北：拖离路线后 4 个模拟秒重算生效、0 次拒绝（原 54 s、5 次）；新增 `rerouteStartsOnCurrentEdge`（旧规则下失败、新规则通过）；`p1-live-navigation-tests` 33/33，根 CTest 30/30。记录见 `DEC-20261028-4-offroute-reroute-01` 补充。下条为修复前的诊断，保留备查。
+- 发现的遗留问题（已于同日修复，见上条）：拖住车辆静止时重算要约 54 个模拟秒才生效（5 次“当前位置无法正向接入重算路线”，每次 10 s 冷却）。临时诊断（未提交）确认原因不是“后退 > 1 m”门槛：5 次被拒时新路线的接入前缀为空——重算起点取匹配点最近的路网节点（`planOnSnapshot` → `snap`），而静止车辆的 GPS 抖动使 HMM 匹配方向在同一路段的正反两条有向边（552/553）间翻转；新路线从车辆身后的节点出发或需要掉头时，`describeEntry()` 找不到“沿当前有向边向前接入”的方式而拒绝。匹配方向恰好与新路线一致时才经入边分支接入。行驶中的车辆方向稳定，不受影响。
+- 限制：`cmake --install` 未打包 FMM 程序与 `libFMMLIB.so`（其 RUNPATH 指向构建前缀），分发包仍需按 README 配置或随包放入 `libexec`。
+- 记录：AI 日志 38。
+
+### 2026-12-03：默认工作区域改为按道路实际分布取中心（1 号跨模块）
+
+- 负责人：1 号（数据导入契约与实现属 2 号，地图菜单属 5 号；用户明确要求的跨模块修改，需 2、5 号评审）。
+- 问题：新加坡 `singapore.osm.pbf` 的文件头范围为纬度 −6.12 ~ 34.97、经度 80.62 ~ 140.67，远处航线/边界把范围拉大并包含武汉演示点。导入后自动加载与地图菜单加载按“武汉点或范围中心”取 1 km 区域，结果区域内 0 条道路，报“区域内没有道路，请调整中心或半径”。道路实际在纬度 1.15 ~ 1.49、经度 103.58 ~ 104.10。
+- 能力：自动加载依次尝试候选中心（地图菜单：当前视图中心 → 武汉演示点；导入完成：武汉演示点，均须在文件头范围内），某候选区域内有道路即采用；都没有时改用道路分布中心，状态栏显示“中心取自道路分布 纬度, 经度”。算法实验页“加载真实地图”仍严格使用用户填写的中心与半径。OSMX 加载整个已裁剪路网，不受影响。
+- 代码/入口：公共契约 `ImportedDataset::roadCenter()`（`include/contracts/ImportedDataset.h`，实现在 `src/data/import/ImportedRoads.cpp`）：道路外框中心按纬度、经度分别取中位数，再移到最近一条短道路（外框 ≤ 0.01°，没有则任意道路）上离中位点最近的节点，因此 0.2 km 以上的区域一定含这条道路；没有道路时返回空；支持取消。`NavigationWorkflow::loadNearRoads()`；`load()` 与之共用 `loadRoads()`，显式中心行为不变。调用点：`MainWindow.cpp` 导入完成处理、`MapView.cpp` 数据集菜单。
+- 测试：`data-import` 新增 `roadCenterFollowsRoads`（文件头范围被拉大到海上、0.2 km 区域含道路、取消、无道路返回空）；`business-workflow` 新增 `defaultAreaFollowsRoads`（候选点无路时回退到道路中心；显式 `load()` 仍报错）。根 CTest 30/30（offscreen）。本机真实缓存只读实测（各 3 次）：新加坡中心 1.34267, 103.82946，1 km 区域 843 条道路；湖北道路中心 30.65527, 113.29120，1 km 区域 46 条（湖北实际仍先用武汉点）；`roadCenter()` 热缓存约 280–290 ms、首次 586/786 ms，在工作线程执行。
+- 限制：未在真实桌面上手动导入新加坡并点地图菜单验证；中位数中心对多块分离的数据（如几座城市）只落在其中一块的道路上；中心不持久化，每次自动加载都会重新计算。
+- Navit 对标：不适用。Navit 启动时的地图中心来自 navit.xml 的 `center` 配置或上次保存的位置，没有“按已导入数据选默认区域”的对应能力（未在本机 Navit 源码中逐项核查）；`roadCenter()` 本身耗时已如上实测。
+- 记录：AI 日志 39；未提交。
+
+### 2026-12-03：稠密路网上偏离后不重算——连续匹配 UBODT 过大（1 号，影响 3 号）
+
+- 负责人：1；FMM 连续匹配主责 3。**需提示 3 号评审。** 状态：**已完成（本机）**；统一 VM 未复验；未提交。
+- 用户反馈原文：“当我使当前位置点偏离之后一直没有规划出新的路线”（新加坡 Toa Payoh 截图：只有真实位置圆环与 GPS 点，没有匹配车辆）。
+- 根因：连续导航与批量匹配共用 UBODT 阈值 2000 m。新加坡稠密路网上表 975 MB、生成约 70 s，`fmm` 每个定位点重载该表，单次 11 s，超过 1 Hz 定位与 10 s 超时，所有匹配结果超时或作废，因此不会判偏航、不会重算。武汉路网稀疏，之前未暴露。
+- 修复：连续导航阈值改为 300 m（`LiveNavigationOptions::ubodtDeltaM`，阈值参数贯穿 `prepareMatchingNetwork`/`generateUbodt`/`sealMatchingAssets`，批量匹配默认仍 2000 m）；`SimulatedDrive` 倍速播放时每真实秒只发 1 个定位点（间隔 ≤ 4 s）；同一限速在不足 300 m 的中断后继续时不重复播报。实测各阈值/格式对比见 `DEC-20261028-4-offroute-reroute-01` 补充 2。
+- 测试：`realDriveReroute` 改为武汉 + 新加坡两组数据（`P1_REAL_MAP_CACHE`、`P1_REAL_MAP_CACHE_SINGAPORE`），断言准备 < 30 s、单点匹配 < 1 s、拖离后首次重算即接入并到达：新加坡 UBODT 0.21 s、单点 112 ms、4 个模拟秒重算；武汉 28 ms / 22 ms。新增 `speedLimitNotRepeated`。`p1-live-navigation-tests` 33/33；根 CTest 30/30。
+- 限制：拖动瞬移且路网距离超过 300 m 时，包含跳变的匹配窗口可能短暂无匹配；FMM 仍每点重载 UBODT（常驻进程需改 3 号匹配器）；二进制 UBODT 更快但需改写 3 号的资源封存校验，未做。
+- 其他：工作区中 `include/contracts/ImportedDataset.h`、`src/data/import/ImportedRoads.cpp`、`src/data/import/tests/ImportTests.cpp` 有他人（非本次）未提交修改，未触碰。
+- 记录：AI 日志 38（合并）。
+
+### 2026-12-03：连续地图匹配高密度路网错路（1 号授权，主责 3 号）
+
+- 负责人：1（跨模块：地图匹配 3 号；偏航判定 4 号，阈值未改；车辆显示 5 号/1 号地图页）。状态：**已完成**（功能与回归已验证；Navit 对标受阻）。
+- 问题：用户截图（新加坡 Thomson Road/惠德里路）中匹配轨迹落到平行道路后折返。原因：FMM 候选 8 条两点有向边不足；gps_error 50 m 远大于实际漂移，平行路发射概率几乎相同；窗口末点无后续观测且窗口间不连续；不看行驶方向。
+- 能力：方案 B——每窗 gps_error 按定位报告精度自适应（5–30 m）、radius = 6σ（60–200 m）、48 候选、`--reverse_tolerance 0.5`；匹配后稳定层 `applyRouteSnap()`（导航路线 2.5σ 门限且 σ ≥ 8 m 内且拟合不差于 HMM 道路 σ 时吸附路线；反向行驶不吸附；沿线不回退；离开路线需连续两次否决或超出门限）。
+- 代码：`src/algorithms/progress/RouteSnapPrior.{h,cpp}`（新增）、`progress/RouteProgress.*`（最近点与方向）、`fmm/FmmClient.*`（`reverseTolerance`、`FmmWindowParameters`）、`qt/FmmMapMatcher.*`（精度窗口、`FmmAdaptiveError`、`setRouteSnap`）、`src/app/NavigationWorkflow.h`（`LiveNavigationOptions::matching`）、`NavigationWorkflowLive.cpp`（传精度、开启 B）。公共 `MapMatcher` 契约未改。
+- 测试：新增 `adaptiveMatchError`、`routeSnapPrior`，`routeGeometry` 增加断言（进入 `member3-live-geometry`）。根 CTest 30/30；真实 FMM `p1-live-navigation-tests` 35/35；`realDriveReroute` 武汉 + 新加坡 2/2（拖离后 4 个模拟秒重算并到达）。新加坡 7 条路线 × 2 档模拟漂移 × 2 种子：错路率 7.17% → 2.64%，截图区域 thomson-s2n 13.45% → 5.49%，跳变 284 → 120，误重算 14 → 10；每点耗时、峰值内存（约 84 MiB）不变。
+- 清理后发现并修正：自适应 σ 为 5 m 时稳定层门限 12.5 m 低于偏航阈值 15 m，武汉用例匹配点漏出到 15.9 m；稳定层改用 σ ≥ 8 m 后复测。
+- 未实现/限制：漂移为模拟模型（报告精度由模型给出），未用真实 GNSS 轨迹验证；剩余错误主要是 2–6 s 的多路径跳点（偏离 17–50 m）；未测斜向拐入支路时的偏航最坏延迟；fmm 每点重载 UBODT 的耗时（约 260 ms/点）未改；批量 CSV/轨迹点匹配仍用原参数。
+- 下一步：3 号评审稳定层与参数；4 号确认偏航判定时延可接受；有真实 GeoClue2 轨迹后复测；取得 Navit 源码后补对标。
+- 记录：`DEC-20261203-1-map-matching-01`、`NAVIT-20261203-1-map-matching-01`、AI 日志 40。
+
+### 2026-12-03：地图页接入真实定位（GeoClue2）（1 号跨模块，主责 4 号）
+
+- 负责人：1（LocationAdapter/GeoClue2 属 4 号；地图页属 1/5 号）。状态：**进行中**（接入与失败路径已验证；真实位置未取得，待开启定位服务或在统一 VM/真机复测）。
+- 能力：地图页底部导航栏新增“定位来源”（模拟定位 / 真实定位（GeoClue2））。真实定位时 `SimulatedDrive::startReal(source)` 把 `pal::GeoClue2LocationSource` 交给 `NavigationWorkflow::startNavigation()`，后续 FMM 匹配（方案 B，使用 GeoClue2 报告精度）、偏航重算、引导播报与模拟相同；无模拟真值、不可拖动、无暂停/倍速；到达以匹配位置剩余 ≤ 25 m 判定；快照标 `SourceKind::Real`；状态文字区分启动中/权限拒绝/服务不可用/等待首个定位/无信号/距路线过远/导航中及精度。
+- 修正 4 号适配器缺陷：`GeoClue2LocationSource::stillCurrent()` 要求 `clientPath_` 非空，而 GetClient 回调在检查后才赋值，所有回复被丢弃、从不调用 Start，必然 10 s 超时；`stop()` 后回调也未失效。改为各 D-Bus 调用记录发起时会话号，判定“会话一致且未停止”；`stop()` 清空客户端路径并停启动计时器。公共契约未改。
+- 代码：`src/ui/map/SimulatedDrive.{h,cpp}`、`src/ui/map/MapView.cpp`、`CMakeLists.txt`（`p1_pal_location` 存在时链接并定义 `P1_GEOCLUE2_AVAILABLE`）、`src/pal/linux/location/GeoClue2LocationSource.{h,cpp}`（4 号）。
+- 测试：`LiveNavigationTests::realLocationDrive`（测试定位源走真实 FMM：匹配、Real 来源、暂停/拖动无效、到达、远离路线与权限拒绝提示、之后模拟仍可用；进入 `map-simulated-drive-fmm`）；`BusinessTests::mapRealLocationSelector`（真实 GeoClue2：选择器/来源标签/暂停倍速隐藏，10 s 内给出明确状态且不得是启动超时；进入 `business-workflow`）。根 CTest 30/30，真实 FMM `p1-live-navigation-tests` 36/36；`p1-location-geoclue2-tests` 5/5，耗时 20.7 s → 0.34 s。本机实测：“定位权限被拒绝”（GNOME 定位服务关闭，AccessDenied）。
+- 未实现/限制：未取得真实位置，精度与首次定位时间未测；GeoClue2 在无 GPS 的桌面/虚拟机只能用 WiFi/IP 定位，精度可能为几十米到几公里，不足以做车道级匹配；当前位置不在已加载地图内时只提示距离，不自动加载该区域；未安装 `.desktop` 时 GNOME agent 的授权表现未验证。
+- Navit：`NAVIT-20261203-1-real-location-01`（0.5.7 无 GeoClue2 插件，不适用；真实定位驱动导航受阻）。
+- 下一步：4 号评审适配器修正并在统一 VM 开启定位服务复测；需要时增加“加载当前位置附近地图”。
+- 日志：AI 日志 41。
+
+### 2026-12-03：地图右下角“定位到我的位置”（1 号跨模块，主责 4/5 号）
+
+- 负责人：1（定位属 4 号，地图交互/绘制属 5 号）。状态：**已完成**（本机：GeoClue2 被拒 → IP 定位成功；系统定位成功路径仅以测试源验证）。
+- 用户需求原文：“在地图界面右下角添加一个图标，点击后定位到当前用户的位置，虚拟机没有GPS权限就使用IP定位”。
+- 能力：`app::CurrentLocation`（`src/app/location/`）一次性定位：GeoClue2（被拒/不可用/12 s 无位置即放弃）→ IP 定位（默认 `https://ipapi.co/json/`，失败再 `https://ipinfo.io/json`，各 8 s；`P1_IP_LOCATION_URL` 可替换为自建/本地服务）；解析 `latitude/longitude`、`loc`、`lat/lon` 三种格式。地图页右下 42 px 准星按钮（`locateMeButton`），结果居中（保持缩放）；系统定位显示 `map.position` 圆点 + 精度圈；IP 定位（城市级）按用户要求不显示范围，直接设为路线起点（导航中只居中不改起点）；提示说明方式与系统定位失败原因；新增地图色 `MapColors::position`（design.md `map.position`）。
+- 依赖：新增 Qt6::Network（Qt 6.4.2，OpenSSL TLS 后端）；p1_ui 私有链接。
+- 隐私：IP 定位把本机公网 IP 发给所选服务；坐标只用于本次显示，不写日志/文件。离线环境下 IP 定位失败并给出原因。
+- 测试：`map-current-location`（`currentLocationResponses`、`currentLocationFallback`：三种响应格式与错误、被拒 → 第一个服务失败 → 第二个成功、系统先返回则不查 IP、超时 + 全部失败的合并原因、无系统源、取消；本地 file:// JSON，不联网）；`business-workflow` 新增 `mapLocateMe`（按钮位置、未加载地图提示、居中、IP 结果设为起点且终点保留）。根 CTest 31/31，真实 FMM 38/38，business 21 通过 / 0 失败（5 项需真实数据的用例按设计跳过）。本机真实网络：GeoClue2 被拒后 ipapi.co 约 1.08 s 定位成功；ipinfo.io 格式经 curl 核查。
+- 未实现/限制：IP 定位为城市级（误差可达数公里至数十公里），名义精度 5 km 不是实测；第三方服务有免费额度限制、可能变更或被网络屏蔽；当前位置不在已导入地图内时只居中显示，不自动加载该地区；系统定位成功的真实路径未在本机验证（定位服务关闭）。
+- Navit：`NAVIT-20261203-1-locate-me-01`（不适用）。
+- 日志：AI 日志 42。
+
+### 2026-12-03：修复车辆图标缺失；定位位置改用蓝色位置图标（1 号跨模块，影响 3/4 号）
+
+- 问题（用户截图，新加坡 CBD）：模拟导航中橙色匹配轨迹在增长，但没有车辆图标。
+- 根因：`NavigationWorkflowLive::matched()` 只在结果属于“最新定位点”时更新 `state.match` 并发 `navigationMatchUpdated`；而轨迹 `state_.matched` 对每个有效结果都追加。FMM 单次耗时超过定位间隔（1 s）时，每个结果返回时都已有更新的定位点，因此永远不是“最新”，`SimulatedDrive` 收不到匹配位置，快照为空、不画车辆。本机 CBD 实测单次约 235 ms 未触发；在更大加载区域、更慢的机器或倍速下会触发。用 1.3 s 延迟的 FMM 包装脚本稳定复现（轨迹 6 点、无车辆，停在“等待首次地图匹配”）。
+- 修复：新增显示专用 `LiveNavigationState::displayMatch` 与信号 `navigationPositionUpdated`（每个有效结果，含已被新定位点取代的）；`SimulatedDrive` 跟随它更新车辆位置（序号只增不减）。`state.match`、偏航判定与重算仍只用最新定位点的结果——3 号 `gapAndStaleRegression`（不得发布过期结果）保持通过。首次尝试直接放宽发布条件导致该用例失败，已撤回。
+- 图标：“定位到我的位置”结果改用与车辆相同形状的位置图标（光晕 + 白边圆 + 箭头），颜色 `map.position` 蓝；IP 定位设为起点时起点画该图标而非绿色“A”，右键另选起点恢复“A”；系统定位仍带精度圈。
+- 代码：`src/app/NavigationWorkflow.h`、`NavigationWorkflowLive.cpp`（3 号实现，新增显示通道）、`src/ui/map/SimulatedDrive.cpp`、`src/ui/map/MapView.cpp`。
+- 测试：新增 `LiveNavigationTests::slowMatchingStillShowsVehicle`（1.3 s 延迟 FMM，实时 1 Hz：车辆出现并跟随；`match` 仍不超前于 `displayMatch`；进入 `map-simulated-drive-fmm`，修复前失败）；`mapLocateMe` 增加起点画为位置图标、另选起点恢复的断言。根 CTest 31/31，真实 FMM 39/39，business 21 通过 / 0 失败（5 项真实数据用例按设计跳过）；真实数据 `realTrackMatching`、`realDriveReroute`（武汉 + 新加坡）5/5 通过。注：`realTrackMatching` 6 次批量匹配每次约 66–68 s（2026-11-27 记录为约 47 s；批量匹配路径本次未改），合计超过 Qt 默认 5 分钟函数超时，需设 `QTEST_FUNCTION_TIMEOUT=1200000` 运行。
+- 已知问题（同日已修，见下条“拖动停住”记录）：拖动到离路线约 20–25 m 处松开会一直“等待偏航重算”。仍存在：FMM 慢于定位间隔时偏航重算仍等待最新定位点（3 号设计），会推迟或无法触发。
+- 日志：AI 日志 43。
+
+### 2026-12-03：修复模拟导航拖离路线后停住（1 号）
+
+- 问题：拖动真实位置到离路线 20–25 m 处松开，模拟器按“离路线 > 20 m 原地等待偏航重算”停住；但地图匹配稳定层（`DEC-20261203-1-map-matching-01` 方案 B，门限 ≥ 20 m）——或附近只有这一条路时 FMM 本身——仍把匹配点放在路线上，偏航（> 15 m 持续 3 s）永不触发，车辆永久停住。新加坡 CBD 与合成网格均复现（30 s 内不恢复，匹配距离 0 m）。
+- 修复（`src/ui/map/SimulatedDrive.{h,cpp}`）：松开后处于等待状态时，若地图匹配连续 `kSettleOnRouteFixes` = 4 次判定在路线上（≤ 15 m 且无重算进行中，长于 3 s 偏航确认窗口），车辆回到路线上离松开点最近处继续行驶；匹配位置偏离 > 15 m 时计数清零，仍按原规则等待重算。拖动开始、开始导航时清零；真实定位模式不适用。未改匹配稳定层与偏航阈值。
+- 测试：新增 `LiveNavigationTests::dragJustOffRouteResumes`（合成网格，拖到路线北 22 m：修复前 30 s 不恢复，修复后 4 s 回到路线并到达；进入 `map-simulated-drive-fmm`）。新加坡 CBD 临时程序三种拖动：原停住场景 6 s 恢复、小幅拖动立即回线、约 180 m 拖动照常偏航重算，均到达。根 CTest 31/31，真实 FMM 40/40，business 相关 7/7（含武汉/新加坡 `realDriveReroute`）。
+- 日志：AI 日志 43（同一任务合并）。

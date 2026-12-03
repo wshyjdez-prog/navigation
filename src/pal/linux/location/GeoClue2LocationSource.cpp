@@ -30,7 +30,18 @@ constexpr const char* kManagerPath = "/org/freedesktop/GeoClue2/Manager";
 constexpr const char* kManagerInterface = "org.freedesktop.GeoClue2.Manager";
 constexpr const char* kClientInterface = "org.freedesktop.GeoClue2.Client";
 constexpr const char* kLocationInterface = "org.freedesktop.GeoClue2.Location";
+constexpr const char* kSessionProperty = "p1Session";
 } // namespace
+
+std::uint64_t GeoClue2LocationSource::sessionOf(const QObject* watcher) {
+    return watcher->property(kSessionProperty).toULongLong();
+}
+
+QDBusPendingCallWatcher* GeoClue2LocationSource::track(const QDBusPendingCall& call) {
+    auto* watcher = new QDBusPendingCallWatcher(call, this);
+    watcher->setProperty(kSessionProperty, QVariant::fromValue<qulonglong>(sessionId_));
+    return watcher;
+}
 
 GeoClue2LocationSource::GeoClue2LocationSource(QObject* parent) : LocationSource(parent) {
     // 启动超时：Starting 超过 10 秒未收敛 → 服务不可用（实测无 agent 的虚拟机
@@ -104,13 +115,13 @@ void GeoClue2LocationSource::start() {
     }
     QDBusMessage call = QDBusMessage::createMethodCall(kManagerService, kManagerPath,
                                                        kManagerInterface, QStringLiteral("GetClient"));
-    QDBusPendingCallWatcher* watcher = new QDBusPendingCallWatcher(bus.asyncCall(call), this);
+    QDBusPendingCallWatcher* watcher = track(bus.asyncCall(call));
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
             &GeoClue2LocationSource::onGetClientDone);
 }
 
 void GeoClue2LocationSource::onGetClientDone(QDBusPendingCallWatcher* watcher) {
-    const std::uint64_t session = sessionId_;
+    const std::uint64_t session = sessionOf(watcher);
     watcher->deleteLater();
     if (!stillCurrent(session)) return;
     QDBusPendingReply<QDBusObjectPath> reply = *watcher;
@@ -142,13 +153,13 @@ void GeoClue2LocationSource::onGetClientDone(QDBusPendingCallWatcher* watcher) {
     QDBusMessage startCall = QDBusMessage::createMethodCall(
         kManagerService, clientPath_.path(), kClientInterface, QStringLiteral("Start"));
     QDBusPendingCallWatcher* startWatcher =
-        new QDBusPendingCallWatcher(bus.asyncCall(startCall), this);
+        track(bus.asyncCall(startCall));
     connect(startWatcher, &QDBusPendingCallWatcher::finished, this,
             &GeoClue2LocationSource::onStartDone);
 }
 
 void GeoClue2LocationSource::onStartDone(QDBusPendingCallWatcher* watcher) {
-    const std::uint64_t session = sessionId_;
+    const std::uint64_t session = sessionOf(watcher);
     watcher->deleteLater();
     if (!stillCurrent(session)) return;
     QDBusPendingReply<> reply = *watcher;
@@ -180,13 +191,13 @@ void GeoClue2LocationSource::onLocationUpdated(const QDBusObjectPath& oldLocatio
         QStringLiteral("GetAll"));
     call << QString::fromLatin1(kLocationInterface);
     QDBusPendingCallWatcher* watcher =
-        new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(call), this);
+        track(QDBusConnection::systemBus().asyncCall(call));
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
             &GeoClue2LocationSource::onLocationPropsDone);
 }
 
 void GeoClue2LocationSource::onLocationPropsDone(QDBusPendingCallWatcher* watcher) {
-    const std::uint64_t session = sessionId_;
+    const std::uint64_t session = sessionOf(watcher);
     watcher->deleteLater();
     if (!stillCurrent(session)) return;
     QDBusPendingReply<QVariantMap> reply = *watcher;
@@ -235,7 +246,9 @@ void GeoClue2LocationSource::stop() {
             kManagerService, clientPath_.path(), kClientInterface,
             QStringLiteral("LocationUpdated"), this,
             SLOT(onLocationUpdated(QDBusObjectPath, QDBusObjectPath)));
+        clientPath_ = QDBusObjectPath(); // next start() asks for a new client
     }
+    startTimer_.stop();
     setStatus(LocationStatus::Stopped);
     // 契约 ③：stop() 返回后不再发出任何信号——stillCurrent() 校验在每次回调入口兜底。
 }

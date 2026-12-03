@@ -74,7 +74,12 @@ std::optional<RouteProgress> measureRouteProgress(const RouteProgressIndex& inde
         const auto hit = evaluate(i);
         if (!hit) return std::nullopt;
         if (!best || hit->distanceM < best->distanceM || (hit->distanceM == best->distanceM && i < bestIndex)) {
-            best = RouteProgress{hit->distanceM, index.prefix[i] + hit->offsetM};
+            const auto& a = route[i];
+            const auto& b = route[i + 1];
+            const double t = hit->lengthM > 0 ? hit->offsetM / hit->lengthM : 0;
+            best = RouteProgress{hit->distanceM, index.prefix[i] + hit->offsetM,
+                a.x_m + (b.x_m - a.x_m) * t, a.y_m + (b.y_m - a.y_m) * t,
+                (b.x_m - a.x_m) / hit->lengthM, (b.y_m - a.y_m) / hit->lengthM};
             bestIndex = i;
         }
     }

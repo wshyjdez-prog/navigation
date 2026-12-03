@@ -3,6 +3,7 @@
 #include "data/osmx/OsmxTypes.h"
 #include <QStringList>
 #include <QPair>
+#include <QPointF>
 #include <QVector>
 #include <optional>
 #include <atomic>
@@ -47,6 +48,13 @@ public:
     // every road is still limited to 0.3°x0.5°; filtered layers have no area
     // cap. The union is limited to 1M nodes / 2M node references / 400k ways
     // (plain roads(): 250k / 500k / 100k).
+    // A WGS84 point (x = longitude, y = latitude) where the roads actually are,
+    // for choosing a default work area. The header bounds are not used: one
+    // ferry route or boundary can stretch them across an ocean. The point is
+    // the per-axis median of road centres, moved to the nearest short road
+    // (extent <= 0.01 degrees, else any road), so a 0.2 km+ area around it
+    // always contains that road. std::nullopt when the cache has no roads.
+    std::optional<QPointF> roadCenter(const std::shared_ptr<std::atomic_bool>& cancelled = {}) const;
     struct RoadLayer { OsmxBounds bounds; QStringList highways; };
     std::shared_ptr<const OsmxDataset> roadsLayered(const QVector<RoadLayer>& layers,
         const std::shared_ptr<std::atomic_bool>& cancelled = {}) const;

@@ -58,7 +58,14 @@ private slots:
 private:
     void setStatus(p1::contracts::LocationStatus status);
     void failWith(p1::contracts::LocationErrorCode code, const QString& message);
-    bool stillCurrent(std::uint64_t session) const { return session == sessionId_ && clientPath_.path() != QString(); }
+    // 1 号修正（2026-12-03）：原条件还要求 clientPath_ 非空，而 GetClient 回调里 clientPath_ 在检查之后
+    // 才赋值，导致回复总被丢弃、永远不调用 Start（只能 10 s 超时）；stop() 后也未失效。现以
+    // “发起调用时的会话号 + 未停止”判定，会话号记在各 D-Bus watcher 的 kSessionProperty 上。
+    bool stillCurrent(std::uint64_t session) const {
+        return session != 0 && session == sessionId_ && status_ != p1::contracts::LocationStatus::Stopped;
+    }
+    static std::uint64_t sessionOf(const QObject* watcher);
+    QDBusPendingCallWatcher* track(const QDBusPendingCall& call);
 
     QTimer startTimer_; // start() 超时保护（Starting 状态最长 10 秒）
 

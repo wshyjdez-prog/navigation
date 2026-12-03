@@ -1,0 +1,2 @@
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:58.30
+	Maximum resident set size (kbytes): 85788

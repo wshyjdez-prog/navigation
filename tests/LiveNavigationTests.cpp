@@ -1,4 +1,5 @@
 #include "app/NavigationWorkflow.h"
+#include "app/location/CurrentLocation.h"
 #include "app/NavigationRuntime.h"
 #include "algorithms/qt/FmmMapMatcher.h"
 #include "data/import/OsmImportParser.h"
@@ -15,6 +16,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -160,6 +162,40 @@ struct Scenario {
     }
 };
 
+
+
+// Stand-in for the GeoClue2 source (real D-Bus service and authorisation are not
+// available in tests): same contract, statuses and fixes driven by the test.
+class ManualLocationSource final : public contracts::LocationSource {
+    Q_OBJECT
+public:
+    using contracts::LocationSource::LocationSource;
+    void start() override { ++session_; seq_ = 0; set(contracts::LocationStatus::Starting); }
+    void stop() override { set(contracts::LocationStatus::Stopped); }
+    contracts::LocationStatus status() const override { return status_; }
+    contracts::SourceKind kind() const override { return contracts::SourceKind::Real; }
+    std::uint64_t sessionId() const override { return session_; }
+    void set(contracts::LocationStatus status) { if (status_ != status) { status_ = status; emit statusChanged(status); } }
+    void deny() {
+        set(contracts::LocationStatus::PermissionDenied);
+        contracts::LocationError error;
+        error.code = contracts::LocationErrorCode::PermissionDenied;
+        error.message = QStringLiteral("GeoClue2 Start 被拒：AccessDenied");
+        error.sessionId = session_;
+        emit errorOccurred(error);
+    }
+    void fix(int second, double lat, double lon, double accuracy = 5.0) {
+        auto value = sample(++seq_, second, lat, lon, session_);
+        value.horizontalAccuracyM = accuracy;
+        value.speedMps = 10.0;
+        value.source = contracts::SourceKind::Real;
+        set(contracts::LocationStatus::Active);
+        emit positionUpdated(value);
+    }
+private:
+    contracts::LocationStatus status_ = contracts::LocationStatus::Idle;
+    std::uint64_t session_ = 0, seq_ = 0;
+};
 
 QList<QByteArray> readLines(const QString& path) {
     QFile file(path);
@@ -811,6 +847,76 @@ private slots:
         QVERIFY(!measureRouteProgress({{1,1},{1,1}}, {3,3}));
         QVERIFY(!measureRouteProgress(route, {std::numeric_limits<double>::infinity(), 0}));
         QVERIFY(!measureRouteProgress({{0,0},{std::numeric_limits<double>::quiet_NaN(),0}}, {0,0}));
+        // Closest point and direction of travel (DEC-20261203-1-map-matching-01).
+        QCOMPARE(middle->x,3.0);
+        QCOMPARE(middle->y,2.0);
+        QCOMPARE(middle->dirX,0.0);
+        QCOMPARE(middle->dirY,1.0);
+    }
+
+    // DEC-20261203-1-map-matching-01 combination A: per-window gps_error / radius from accuracy.
+    void adaptiveMatchError() {
+        using algorithms::adaptiveWindowParameters;
+        const algorithms::FmmAdaptiveError a;
+        auto w = adaptiveWindowParameters(a, {});
+        QCOMPARE(*w.gpsError, 10.0);                       // no accuracy: fallback
+        QCOMPARE(*w.radius, 60.0);
+        w = adaptiveWindowParameters(a, {4.0, std::nullopt, 12.0, 13.0, -1.0, std::numeric_limits<double>::quiet_NaN()});
+        QCOMPARE(*w.gpsError, 12.0);                       // median of the valid values
+        QCOMPARE(*w.radius, 72.0);
+        QCOMPARE(*adaptiveWindowParameters(a, {2.0, 3.0}).gpsError, 5.0);    // clamped low
+        w = adaptiveWindowParameters(a, {80.0});
+        QCOMPARE(*w.gpsError, 30.0);                       // clamped high
+        QCOMPARE(*w.radius, 180.0);
+    }
+
+    // DEC-20261203-1-map-matching-01 combination B: route prior / heading / monotonic / hysteresis.
+    void routeSnapPrior() {
+        using namespace algorithms;
+        // Eastbound route along y = 0; a parallel road at y = 12 m.
+        const auto route = buildRouteProgressIndex({{0,0},{500,0}});
+        const RouteSnapState none;
+        auto input = [](double ox, double oy, double hx, double hy, double mx = 20, double my = 0) {
+            return RouteSnapInput{ox, oy, hx, hy, mx, my, 10.0};
+        };
+        // FMM already on the route: its exact point is kept.
+        auto d = applyRouteSnap(*route, input(100, 3, 100, 0), none);
+        QVERIFY(d && d->snapped && d->x == 100 && d->y == 0);
+        // Observation drifted 7 m toward the parallel road and FMM chose it: snap back.
+        d = applyRouteSnap(*route, input(120, 7, 120, 12), none);
+        QVERIFY(d && d->snapped);
+        QCOMPARE(d->y, 0.0);
+        QCOMPARE(d->progress.distanceM, 0.0);
+        QCOMPARE(d->progress.alongM, 120.0);
+        // Observation right on the parallel road (route 12 m > 1 m + sigma): first rejection held
+        // by hysteresis while snapped, the second one leaves the route.
+        d = applyRouteSnap(*route, input(140, 12, 140, 12.5), d->next);
+        QVERIFY(d && d->snapped && d->next.leaveVotes == 1);
+        d = applyRouteSnap(*route, input(160, 12, 160, 12.5), d->next);
+        QVERIFY(d && !d->snapped);
+        QCOMPARE(d->y, 12.5);
+        QCOMPARE(d->progress.distanceM, 12.5);
+        // Beyond the gate (2.5 sigma) leaves immediately, even while snapped.
+        RouteSnapState snapped{true, 0, 100.0};
+        d = applyRouteSnap(*route, input(110, 30, 110, 31), snapped);
+        QVERIFY(d && !d->snapped);
+        // Moving against the route direction (westbound): no route prior.
+        d = applyRouteSnap(*route, input(120, 7, 120, 12, -20, 0), none);
+        QVERIFY(d && !d->snapped);
+        // Slow motion (< 8 m) ignores heading.
+        d = applyRouteSnap(*route, input(120, 7, 120, 12, -3, 0), none);
+        QVERIFY(d && d->snapped);
+        // Going back along the route by more than sigma + 20 m: no route prior.
+        d = applyRouteSnap(*route, input(50, 7, 50, 12), RouteSnapState{false, 0, 100.0});
+        QVERIFY(d && !d->snapped);
+        // Small adaptive sigma (5 m): the gate still uses sigma >= 8 m (20 m), so a 15 m
+        // GPS bias keeps the route while FMM picked a road 2 m from the observation.
+        d = applyRouteSnap(*route, RouteSnapInput{200, 15, 200, 17, 20.0, 0.0, 5.0}, RouteSnapState{true, 0, 190.0});
+        QVERIFY(d && d->snapped);
+        QCOMPARE(d->next.leaveVotes, 1);
+        // Invalid sigma or route: nullopt.
+        QVERIFY(!applyRouteSnap(*route, RouteSnapInput{0, 0, 0, 0, {}, {}, 0}, none));
+        QVERIFY(!applyRouteSnap(*buildRouteProgressIndex({{1,1},{1,1}}), input(1, 1, 1, 1), none));
     }
 
     void invalidStart() {
@@ -938,9 +1044,267 @@ private slots:
         qInfo() << "arrival after" << seconds << "ticks," << clock.elapsed() << "ms" << drive.phase();
         QVERIFY2(drive.arrived(), qPrintable(s.flow.status() + " / " + drive.phase()));
         QCOMPARE(drive.snapshot()->status, contracts::NavigationStatus::Arrived);
+        // Voice guidance along the whole drive (DEC-20261202-1-guidance-maneuver-01, B).
+        const QStringList spoken = drive.spokenLog();
+        qInfo().noquote() << "spoken:" << spoken.join(" / ");
+        QVERIFY(spoken.first().startsWith(QStringLiteral("开始导航，全程")));
+        QVERIFY(spoken.contains(QStringLiteral("您已偏离路线，正在重新规划")));
+        const int replanned = int(std::find_if(spoken.cbegin(), spoken.cend(), [](const QString& t) {
+            return t.startsWith(QStringLiteral("已为您重新规划路线")); }) - spoken.cbegin());
+        QVERIFY(replanned < spoken.size());
+        // New route: east on the one-way road, then right onto the connector at 114.306.
+        QVERIFY(std::any_of(spoken.cbegin() + replanned, spoken.cend(), [](const QString& t) {
+            return t == QStringLiteral("前方路口右转"); }));
+        QVERIFY(spoken.contains(QStringLiteral("即将到达目的地")));
+        QCOMPARE(spoken.last(), QStringLiteral("您已到达目的地，本次导航结束"));
+        QCOMPARE(drive.guidance().maneuvers.size(), 1);
+        QCOMPARE(drive.snapshot()->guidance->kind, contracts::GuidanceKind::ArriveDestination);
         QVERIFY(!s.flow.liveNavigation().active);
         drive.stop();
         QVERIFY(!drive.active());
+    }
+
+    // 1 号（2026-12-03）回归：拖到离路线 20–25 m 处松开。模拟器按“离路线 > 20 m 原地等待偏航重算”停住，
+    // 而地图匹配稳定层（门限 ≥ 20 m）仍把匹配点吸附在路线上、不会偏航——旧实现在此永久停住。
+    void dragJustOffRouteResumes() {
+        if (qEnvironmentVariable("P1_FMM_EXECUTABLE").isEmpty() || qEnvironmentVariable("P1_UBODT_EXECUTABLE").isEmpty())
+            QSKIP("需要 P1_FMM_EXECUTABLE 与 P1_UBODT_EXECUTABLE");
+        Scenario s;
+        QVERIFY2(s.load(), qPrintable(s.flow.status()));
+        ui::SimulatedDrive drive(&s.flow);
+        drive.setAutoTick(false);
+        drive.setVoiceEnabled(false);
+        QVERIFY2(drive.start(), qPrintable(drive.lastError()));
+        QVERIFY(await([&]{ return !s.flow.liveNavigation().preparing && s.flow.liveNavigation().matchStatus; }, 30000));
+        auto second = [&](int count = 1) {
+            for (int i = 0; i < count; ++i) {
+                drive.tick(1000);
+                await([&]{ return s.flow.navigationTaskCount() == 0; }, 8000);
+            }
+        };
+        second(8);
+        QVERIFY(drive.matchedPosition() && drive.onRoute());
+        // 22 m north of the route road (0.0002° latitude), beside it: no other road nearby.
+        const auto at = *drive.truePosition();
+        drive.beginDrag();
+        drive.dragTo({at.x(), routeLat + 0.0002});
+        second(3);
+        drive.endDrag();
+        QVERIFY(!drive.onRoute());  // > 20 m: waits for the off-route decision first
+        int seconds = 0;
+        for (; seconds < 30 && !drive.onRoute() && drive.rerouteCount() == 0; ++seconds) second();
+        qInfo() << "resumed after" << seconds << "s · onRoute" << drive.onRoute() << "reroutes" << drive.rerouteCount()
+                << "matched distance" << drive.matchedDistanceToRouteM().value_or(-1) << drive.phase();
+        QVERIFY2(drive.onRoute() || drive.rerouteCount() > 0, qPrintable(drive.phase()));
+        QVERIFY(seconds <= 10);
+        // And the drive carries on to the destination.
+        drive.setSpeedMultiplier(4.0);
+        for (seconds = 0; seconds < 300 && !drive.arrived(); ++seconds) second();
+        QVERIFY2(drive.arrived(), qPrintable(drive.phase()));
+    }
+
+    // 1 号（2026-12-03）回归：FMM 单次耗时超过定位间隔时，每个结果到达时都已有更新的定位点，
+    // 旧实现只在“结果属于最新定位点”时发布匹配位置，车辆图标永远不出现（匹配轨迹却在增长）。
+    void slowMatchingStillShowsVehicle() {
+        if (qEnvironmentVariable("P1_FMM_EXECUTABLE").isEmpty() || qEnvironmentVariable("P1_UBODT_EXECUTABLE").isEmpty())
+            QSKIP("需要 P1_FMM_EXECUTABLE 与 P1_UBODT_EXECUTABLE");
+        Scenario s;
+        const auto wrapper = s.dir.filePath("fmm-slow");
+        QVERIFY(writeFile(wrapper, "#!/bin/sh\nsleep 1.3\nexec " + shellQuote(s.options.fmmExecutable) + " \"$@\"\n"));
+        QVERIFY(QFile::setPermissions(wrapper, QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner));
+        qputenv("P1_FMM_EXECUTABLE", wrapper.toUtf8());
+        QVERIFY2(s.load(), qPrintable(s.flow.status()));
+        ui::SimulatedDrive drive(&s.flow);   // real-time ticking: one fix per second
+        drive.setVoiceEnabled(false);
+        const bool started = drive.start();
+        // The FMM path is resolved during the (background) preparation: restore afterwards.
+        const bool prepared = await([&]{ return !s.flow.liveNavigation().preparing && s.flow.liveNavigation().matchStatus; }, 30000);
+        qputenv("P1_FMM_EXECUTABLE", s.options.fmmExecutable.toUtf8());
+        QVERIFY2(started, qPrintable(drive.lastError()));
+        QVERIFY(prepared);
+        QVERIFY2(await([&]{ return s.flow.state().matched.size() >= 2; }, 15000), qPrintable(s.flow.status()));
+        // The vehicle icon needs the drive's snapshot at a matched position.
+        QVERIFY2(await([&]{ return drive.snapshot() && drive.snapshot()->currentPosition && drive.matchedPosition(); }, 6000),
+                 qPrintable(QStringLiteral("trail %1 points, no vehicle · %2").arg(s.flow.state().matched.size()).arg(drive.phase())));
+        // And it keeps following the newest results.
+        const auto first = *drive.matchedPosition();
+        QVERIFY(await([&]{ return drive.matchedPosition() && *drive.matchedPosition() != first; }, 8000));
+        // Shown from the display channel; the confirmed match (navigation decisions) still only
+        // ever holds a latest-fix result, which with this slow FMM is older or absent.
+        const auto& live = s.flow.liveNavigation();
+        QVERIFY(live.displayMatch);
+        QVERIFY(!live.match || live.match->locationSeq <= live.displayMatch->locationSeq);
+        drive.stop();
+    }
+
+    // 1 号（2026-12-03）：“定位到我的位置”——系统定位（GeoClue2，此处用同契约的测试源）优先，
+    // 被拒/不可用/超时改用 IP 定位；IP 服务用本地 file:// JSON 代替（测试不联网）。
+    void currentLocationResponses() {
+        using app::CurrentLocation;
+        auto p = CurrentLocation::parseIpResponse(R"({"ip":"x","city":"Wuhan","region":"Hubei","country_name":"China","latitude":30.5928,"longitude":114.3055})");
+        QVERIFY(p && std::abs(p->latitudeDeg - 30.5928) < 1e-9 && std::abs(p->longitudeDeg - 114.3055) < 1e-9);
+        QCOMPARE(p->place, QStringLiteral("Wuhan，Hubei"));
+        QVERIFY(p->method == app::LocatedPosition::Method::Ip && *p->accuracyM == CurrentLocation::kIpNominalAccuracyM);
+        p = CurrentLocation::parseIpResponse(R"({"ip":"x","city":"Singapore","loc":"1.2897,103.8501"})");
+        QVERIFY(p && std::abs(p->longitudeDeg - 103.8501) < 1e-9);
+        QVERIFY(CurrentLocation::parseIpResponse(R"({"status":"success","lat":"31.2","lon":"121.4"})"));
+        QString error;
+        QVERIFY(!CurrentLocation::parseIpResponse(R"({"error":true,"reason":"RateLimited"})", &error));
+        QCOMPARE(error, QStringLiteral("RateLimited"));
+        QVERIFY(!CurrentLocation::parseIpResponse(R"({"loc":"0,0"})"));
+        QVERIFY(!CurrentLocation::parseIpResponse(R"({"latitude":95,"longitude":10})"));
+        QVERIFY(!CurrentLocation::parseIpResponse("<html>"));
+    }
+
+    void currentLocationFallback() {
+        QTemporaryDir dir;
+        QVERIFY(writeFile(dir.filePath("ip.json"), R"({"city":"Wuhan","latitude":30.5928,"longitude":114.3055})"));
+        const auto good = QUrl::fromLocalFile(dir.filePath("ip.json"));
+        const auto missing = QUrl::fromLocalFile(dir.filePath("missing.json"));
+        app::CurrentLocation locator;
+        ManualLocationSource system;
+        locator.setSystemSource(&system);
+        locator.setIpProviders({{QStringLiteral("down"), missing}, {QStringLiteral("local"), good}});
+        QSignalSpy located(&locator, &app::CurrentLocation::located), failed(&locator, &app::CurrentLocation::failed);
+        // System denied (GNOME location off) -> first IP service fails -> second one answers.
+        locator.locate();
+        QVERIFY(locator.busy());
+        QCOMPARE(system.status(), contracts::LocationStatus::Starting);
+        system.deny();
+        QVERIFY(located.wait(3000));
+        auto p = located.last().first().value<app::LocatedPosition>();
+        QVERIFY(p.method == app::LocatedPosition::Method::Ip && std::abs(p.latitudeDeg - 30.5928) < 1e-9);
+        QVERIFY(locator.systemProblem().contains(QStringLiteral("权限被拒绝")));
+        QVERIFY(!locator.busy() && failed.isEmpty());
+        // System answers first: no IP lookup, source stopped afterwards.
+        locator.locate();
+        system.fix(1, 30.6, 114.31, 12.0);
+        QCOMPARE(located.size(), 2);
+        p = located.last().first().value<app::LocatedPosition>();
+        QVERIFY(p.method == app::LocatedPosition::Method::System && *p.accuracyM == 12.0 && p.provider == QStringLiteral("GeoClue2"));
+        QCOMPARE(system.status(), contracts::LocationStatus::Stopped);
+        QVERIFY(locator.systemProblem().isEmpty());
+        // System silent -> timeout -> IP; every IP service failing -> one failure naming both steps.
+        locator.setTimeouts(200, 2000);
+        locator.setIpProviders({{QStringLiteral("down"), missing}});
+        locator.locate();
+        system.set(contracts::LocationStatus::NoFix);
+        QVERIFY(failed.wait(3000));
+        QVERIFY(failed.last().first().toString().contains(QStringLiteral("系统定位超时")));
+        QVERIFY(failed.last().first().toString().contains(QStringLiteral("down")));
+        QCOMPARE(system.status(), contracts::LocationStatus::Stopped);
+        // No system source at all: straight to IP.
+        locator.setSystemSource(nullptr);
+        locator.setIpProviders({{QStringLiteral("local"), good}});
+        locator.locate();
+        QVERIFY(located.wait(3000));
+        QVERIFY(locator.systemProblem().contains(QStringLiteral("未包含系统定位")));
+        // A newer request cancels the older one.
+        locator.locate();
+        locator.cancel();
+        QVERIFY(!locator.busy());
+    }
+
+    // 1 号（2026-12-03）：地图页真实定位——外部 LocationSource（应用中为 GeoClue2）代替模拟 GPS，
+    // 其余链路（FMM 匹配、引导、到达）相同；无真值/拖动/暂停；权限拒绝与远离路线有明确提示。
+    void realLocationDrive() {
+        if (qEnvironmentVariable("P1_FMM_EXECUTABLE").isEmpty() || qEnvironmentVariable("P1_UBODT_EXECUTABLE").isEmpty())
+            QSKIP("需要 P1_FMM_EXECUTABLE 与 P1_UBODT_EXECUTABLE");
+        Scenario s;
+        QVERIFY2(s.load(), qPrintable(s.flow.status()));
+        ui::SimulatedDrive drive(&s.flow);
+        drive.setAutoTick(false);
+        ManualLocationSource source;
+        QVERIFY(!drive.startReal(nullptr));
+        QVERIFY2(drive.startReal(&source), qPrintable(drive.lastError()));
+        QVERIFY(drive.real());
+        QVERIFY(!drive.truePosition());
+        QVERIFY(drive.phase().contains(QStringLiteral("正在启动真实定位")));
+        source.set(contracts::LocationStatus::NoFix);
+        QVERIFY(drive.phase().contains(QStringLiteral("等待首个真实定位")));
+        QVERIFY(await([&]{ return !s.flow.liveNavigation().preparing && s.flow.liveNavigation().matchStatus; }, 30000));
+        // Drive east along the route road (~10 m per fix), 5 m reported accuracy.
+        int second = 0;
+        auto drive10 = [&](double lon) {
+            source.fix(++second, routeLat + 0.00003, lon);
+            await([&]{ return s.flow.navigationTaskCount() == 0; }, 8000);
+        };
+        for (double lon = 114.3000; lon < 114.3030; lon += 0.0001) drive10(lon);
+        QVERIFY2(drive.matchedPosition(), qPrintable(s.flow.status() + " / " + drive.phase()));
+        QVERIFY(std::abs(drive.matchedPosition()->y() - routeLat) < 1e-4);
+        QCOMPARE(drive.snapshot()->source, contracts::SourceKind::Real);
+        QCOMPARE(drive.snapshot()->currentPosition->speedMps.value_or(-1), 10.0);
+        QVERIFY(drive.phase().startsWith(QStringLiteral("导航中 · 真实定位")));
+        QVERIFY(!drive.recentFixes().isEmpty());
+        drive.setPaused(true);   // no-op: a real vehicle cannot be paused
+        QVERIFY(!drive.paused());
+        drive.beginDrag();       // no-op: nothing to drag
+        QVERIFY(!drive.dragging());
+        for (double lon = 114.3030; lon <= 114.3061 && !drive.arrived(); lon += 0.0001) drive10(lon);
+        QVERIFY2(drive.arrived(), qPrintable(s.flow.status() + " / " + drive.phase()));
+        QCOMPARE(drive.snapshot()->source, contracts::SourceKind::Real);
+        QCOMPARE(drive.spokenLog().last(), QStringLiteral("您已到达目的地，本次导航结束"));
+        QCOMPARE(source.status(), contracts::LocationStatus::Stopped);
+
+        // Far from the route (the loaded map is elsewhere): explained, not silently unmatched.
+        QVERIFY(drive.startReal(&source));
+        source.fix(1, routeLat + 0.05, 114.303);
+        QVERIFY(drive.phase().contains(QStringLiteral("不在路线附近")));
+        QVERIFY(*drive.fixDistanceToRouteM() > 5000);
+        // Permission denied (GNOME 定位服务关闭时 GeoClue2 的结果).
+        source.deny();
+        QVERIFY(drive.phase().contains(QStringLiteral("定位权限被拒绝")));
+        QVERIFY(drive.sourceError().contains(QStringLiteral("AccessDenied")));
+        drive.stop();
+        QVERIFY(!drive.active());
+        QCOMPARE(source.status(), contracts::LocationStatus::Stopped);
+        // Simulated navigation still works after a real run.
+        QVERIFY(drive.start());
+        QVERIFY(!drive.real() && drive.truePosition());
+        drive.stop();
+    }
+
+    // 1 号（2026-12-02）：重算从车辆当前有向边向前接入。车辆在双向的平行路上向西行驶，而到目的地的
+    // 最短路向东：旧做法从匹配点最近的节点（车辆前方东侧）出发，新路线首段与车辆方向相反，被
+    // “当前位置无法正向接入重算路线”拒绝；现在新路线以车辆所在的西向边开头，立即接入。
+    void rerouteStartsOnCurrentEdge() {
+        QByteArray xml("<osm version='0.6'>");
+        for (int i = 0; i < 7; ++i) {
+            xml += QString("<node id='%1' lat='%2' lon='%3'/>").arg(1 + i).arg(routeLat, 0, 'f', 7).arg(114.300 + i * 0.001, 0, 'f', 7).toUtf8();
+            xml += QString("<node id='%1' lat='%2' lon='%3'/>").arg(11 + i).arg(parallelLat, 0, 'f', 7).arg(114.300 + i * 0.001, 0, 'f', 7).toUtf8();
+        }
+        xml += "<way id='100'><nd ref='1'/><nd ref='2'/><nd ref='3'/><nd ref='4'/><nd ref='5'/><nd ref='6'/><nd ref='7'/><tag k='highway' v='residential'/></way>";
+        xml += "<way id='101'><nd ref='11'/><nd ref='12'/><nd ref='13'/><nd ref='14'/><nd ref='15'/><nd ref='16'/><nd ref='17'/><tag k='highway' v='residential'/></way>";
+        xml += "<way id='103'><nd ref='1'/><nd ref='11'/><tag k='highway' v='residential'/></way>";
+        xml += "<way id='104'><nd ref='7'/><nd ref='17'/><tag k='highway' v='residential'/></way></osm>";
+        Scenario s;
+        QVERIFY2(s.load(xml), qPrintable(s.flow.status()));
+        s.options.windowSize = 3;
+        QVERIFY2(s.start(), qPrintable(s.flow.status()));
+        QSignalSpy requests(&s.flow, &app::NavigationWorkflow::navigationRerouteRequested);
+        QSignalSpy results(&s.flow, &app::NavigationWorkflow::navigationRerouteFinished);
+        s.push(1, routeLat, 114.3005);
+        QVERIFY(s.waiting());
+        QVERIFY2(s.match(2, routeLat, 114.3015), qPrintable(s.flow.status()));
+        // After a gap (new window): driving west on the parallel road (about 10 m/s), 444 m from the
+        // route, then stopping just past node 114.303. The node nearest to the vehicle is now behind
+        // it; the old reroute started there (heading east) and could not be entered.
+        s.push(10, parallelLat, 114.3034);
+        QVERIFY(s.waiting());
+        int second = 11;
+        for (const double lon : {114.3033, 114.3032, 114.3031, 114.3029}) {
+            QVERIFY2(s.match(second++, parallelLat, lon), qPrintable(s.flow.status()));
+            if (!requests.isEmpty()) break;
+        }
+        QCOMPARE(requests.count(), 1);
+        QVERIFY2(await([&] { return results.count() == 1; }), qPrintable(s.flow.status()));
+        const auto result = qvariant_cast<contracts::RoutePlanResult>(results[0][0]);
+        QVERIFY2(result.route.has_value(), qPrintable(results[0][1].toString()));
+        const auto& route = s.flow.state().route;
+        QVERIFY(std::abs(route.first().y() - parallelLat) < 1e-6);
+        QVERIFY2(route.size() >= 2 && route[1].x() < route[0].x(), "the new route continues west, the way the vehicle is heading");
+        QVERIFY(std::abs(route.first().x() - 114.3029) < 0.0001);  // starts where the vehicle is
+        QCOMPARE(s.flow.liveNavigation().routeRevision, std::uint64_t(2));
     }
 
     void deviationAndReroute() {

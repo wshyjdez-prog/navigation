@@ -99,7 +99,8 @@ if(P1_ALGORITHMS_BUILD_FMM_ADAPTER)
     # route segments + closest_points (DEC-20261201-1-route-progress-01).
     find_package(Boost 1.74 REQUIRED)
     add_library(p1_algorithms_progress STATIC
-        progress/RouteProgress.cpp progress/RouteProgress.h progress/SegmentProjection.h)
+        progress/RouteProgress.cpp progress/RouteProgress.h progress/SegmentProjection.h
+        progress/RouteSnapPrior.cpp progress/RouteSnapPrior.h)
     target_compile_features(p1_algorithms_progress PUBLIC cxx_std_17)
     target_include_directories(p1_algorithms_progress PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(p1_algorithms_progress PUBLIC p1_algorithms_model PRIVATE Boost::headers)

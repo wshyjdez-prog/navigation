@@ -51,10 +51,7 @@ quint32 snap(const RoadNetwork& n,QPointF geo,bool driving,bool origin) {
     return *hit;
 }
 QString backend(const QString& name) {
-    const auto env=qEnvironmentVariable(name=="fmm" ? "P1_FMM_EXECUTABLE":"P1_UBODT_EXECUTABLE");
-    if(!env.isEmpty()) return env;
-    const auto bundled=QDir(QCoreApplication::applicationDirPath()).filePath("../libexec/"+name);
-    return QFileInfo::exists(bundled)?QFileInfo(bundled).absoluteFilePath():QStandardPaths::findExecutable(name);
+    return NavigationWorkflow::matchingBackend(name);
 }
 // Minimal ESRI PolyLine writer for the selected FMM loader. Three numeric ID
 // fields; two projected metre coordinates per directed edge. No GDAL dependency
@@ -108,10 +105,8 @@ void writeShape(const algorithms::model::GraphData& graph,const QString& stem,co
     if(!shp.flush()||!shx.flush()||!dbf.flush() || s.status()!=QDataStream::Ok || x.status()!=QDataStream::Ok)
         throw std::runtime_error("写入临时路网失败");
 }
-constexpr int ubodtDeltaM = 2000;
-
 void generateUbodt(const QString& executable,const QString& stem,const QString& output,
-                   const std::shared_ptr<std::atomic_bool>& c) {
+                   const std::shared_ptr<std::atomic_bool>& c, int ubodtDeltaM) {
     QProcess p; p.setProcessChannelMode(QProcess::MergedChannels);
     p.start(executable,{"--network",stem+".shp","--network_id","id","--source","source","--target","target",
         "--output",output,"--delta",QString::number(ubodtDeltaM),"--log_level","4"});
@@ -137,7 +132,7 @@ void requireAsset(bool ok, const QString& reason) {
 // UBODT indexes correspond to OGR record order and first encounter of each node.
 std::shared_ptr<const algorithms::FmmResourceSeal> sealMatchingAssets(
     const QString& stem, const QString& table, const algorithms::model::GraphData& graph,
-    const algorithms::Cancellation& token) {
+    const algorithms::Cancellation& token, int ubodtDeltaM) {
     auto seal = std::make_shared<algorithms::FmmResourceSeal>();
     const std::array<QString, 4> paths{stem + ".shp", stem + ".shx", stem + ".dbf", table};
     const qint64 count = qint64(graph.edges.size());
@@ -268,9 +263,35 @@ std::shared_ptr<const algorithms::FmmResourceSeal> sealMatchingAssets(
 
 }
 
+// Lookup order: environment variable, installed ../libexec next to the program,
+// the directory configured at build time (P1_FMM_BACKEND_DIR), then PATH.
+QString NavigationWorkflow::matchingBackend(const QString& name) {
+    const auto env=qEnvironmentVariable(name==QStringLiteral("fmm") ? "P1_FMM_EXECUTABLE":"P1_UBODT_EXECUTABLE");
+    if(!env.isEmpty()) return env;
+    const auto bundled=QDir(QCoreApplication::applicationDirPath()).filePath("../libexec/"+name);
+    if(QFileInfo(bundled).isExecutable()) return QFileInfo(bundled).absoluteFilePath();
+#ifdef P1_FMM_BACKEND_DIR
+    const auto configured=QDir(QStringLiteral(P1_FMM_BACKEND_DIR)).filePath(name);
+    if(QFileInfo(configured).isExecutable()) return QFileInfo(configured).absoluteFilePath();
+#endif
+    return QStandardPaths::findExecutable(name);
+}
+
+QString NavigationWorkflow::matchingBackendProblem() {
+    QStringList missing;
+    for(const auto& name:{QStringLiteral("fmm"),QStringLiteral("ubodt_gen")}) {
+        const QFileInfo info(matchingBackend(name));
+        if(!info.isAbsolute()||!info.isFile()||!info.isExecutable()) missing<<name;
+    }
+    if(missing.isEmpty()) return {};
+    return QStringLiteral("未找到地图匹配程序 %1：请用 tools/build-fmm-backend.sh 构建，并以 -DP1_FMM_BACKEND_DIR=<前缀>/bin 重新配置，"
+                          "或设置环境变量 P1_FMM_EXECUTABLE / P1_UBODT_EXECUTABLE").arg(missing.join(QStringLiteral("、")));
+}
+
 MatchingNetwork prepareMatchingNetwork(const RoadNetwork& network, const algorithms::model::GraphData& graph,
     const QString& version, const algorithms::Cancellation& token, const QString& fmm,
-    const QString& ubodt, int timeoutMs) {
+    const QString& ubodt, int timeoutMs, int ubodtDeltaM) {
+    if (ubodtDeltaM <= 0) throw MatchingNetworkError(algorithms::FmmStatus::InvalidConfiguration, "UBODT 阈值必须为正");
     const QString matcher = fmm.isEmpty() ? backend("fmm") : fmm;
     const QString generator = ubodt.isEmpty() ? backend("ubodt_gen") : ubodt;
     for (const auto& executable : {matcher, generator}) {
@@ -291,7 +312,7 @@ MatchingNetwork prepareMatchingNetwork(const RoadNetwork& network, const algorit
     writeShape(graph, stem, token);
     result.exportMs = timer.nsecsElapsed()/1e6;
     timer.restart();
-    generateUbodt(generator, stem, table, token);
+    generateUbodt(generator, stem, table, token, ubodtDeltaM);
     result.ubodtMs = timer.nsecsElapsed()/1e6;
     auto& config = result.config;
     config.executable = matcher;
@@ -302,7 +323,7 @@ MatchingNetwork prepareMatchingNetwork(const RoadNetwork& network, const algorit
     config.coordinateDefinition = QString::fromStdString(graph.metadata.frame.definition);
     config.timeoutMs = timeoutMs;
     config.collectLoadTiming = true;
-    config.resources = sealMatchingAssets(stem, table, graph, token);
+    config.resources = sealMatchingAssets(stem, table, graph, token, ubodtDeltaM);
     for (std::size_t i = 0; i < graph.edges.size(); ++i) {
         if (i % 1024 == 0) check(token);
         const auto id = graph.edges[i].id;
@@ -323,6 +344,17 @@ algorithms::RoutePath planOnSnapshot(const RoadNetwork& network, const algorithm
     const auto a = snap(network, start, driving, true);
     const auto b = snap(network, end, driving, false);
     return network.model->route(a, b, profile, token);
+}
+
+algorithms::RoutePath planFromNode(const RoadNetwork& network, const algorithms::model::GraphData& graph,
+    RouteMode mode, quint32 startNode, QPointF end, const algorithms::Cancellation& token) {
+    check(token);
+    const bool driving = mode == RouteMode::Driving;
+    const auto profile = driving ? algorithms::roadmodel::Profile::Driving : algorithms::roadmodel::Profile::General;
+    if (driving && (graph.edges.empty() || network.model->edge_count(profile) == 0))
+        throw std::runtime_error("行车模式：当前工作区域没有机动车可通行道路");
+    const auto b = snap(network, end, driving, false);
+    return network.model->route(startNode, b, profile, token);
 }
 
 QVector<QPointF> geographicRoute(const RoadNetwork& network, const std::vector<algorithms::model::MetricPoint>& geometry) {
@@ -452,26 +484,57 @@ void NavigationWorkflow::run(const QString& kind,std::function<WorkflowResult(st
         r.elapsedMs=t.nsecsElapsed()/1e6; return r;
     }));
 }
+namespace {
+data::OsmxBounds areaAround(double lat,double lon,double radiusKm) {
+    if(!std::isfinite(lat)||!std::isfinite(lon)||std::abs(lat)>85||std::abs(lon)>180||
+        !std::isfinite(radiusKm)||radiusKm<0.2||radiusKm>10) throw std::runtime_error("区域中心或半径无效");
+    const double dy=radiusKm*1000/111195.08,dx=dy/std::cos(lat*std::acos(-1.0)/180);
+    return {std::max(-85.,lat-dy),std::max(-180.,lon-dx),std::min(85.,lat+dy),std::min(180.,lon+dx),true};
+}
+// candidates: (lon,lat) tried in order; with fallback, an empty area moves on
+// and the last resort is the dataset's road centre.
+WorkflowResult loadRoads(const ImportResult& entry,const QVector<QPointF>& candidates,double radiusKm,bool fallback,
+                         const std::shared_ptr<std::atomic_bool>& c,
+                         const std::function<std::shared_ptr<const RoadNetwork>(std::shared_ptr<const data::OsmxDataset>)>& build) {
+    WorkflowResult r; std::shared_ptr<const data::OsmxDataset> ds; QString note;
+    if(entry.sourceFormat=="osmx") {
+        const auto parsed=data::OsmxParser().parse(QDir(entry.cachePath).filePath("data.osmx"),{},
+            {{},{},[c]{return c->load();}});
+        if(!parsed.ok()) { throw std::runtime_error(parsed.error.toString().toStdString()); }
+        ds=parsed.dataset;
+    } else {
+        const data::ImportedDataset set(entry.cachePath);
+        for(const auto& p:candidates) {
+            const auto area=areaAround(p.y(),p.x(),radiusKm);
+            auto roads=set.roads(area,c,fallback);
+            if(roads->wayCount()>0) { ds=std::move(roads); r.loadedArea=area; break; }
+        }
+        if(!ds && fallback) {
+            const auto center=set.roadCenter(c);
+            if(!center) throw std::runtime_error("数据集中没有道路，请重新导入包含道路的数据");
+            r.loadedArea=areaAround(center->y(),center->x(),radiusKm);
+            ds=set.roads(r.loadedArea,c);
+            note=QString("；中心取自道路分布 %1, %2").arg(center->y(),0,'f',5).arg(center->x(),0,'f',5);
+        }
+        if(!ds) throw std::runtime_error("区域内没有道路，请调整中心或半径");
+    }
+    r.network=build(ds); r.ok=true; r.count=int(ds->edges().size());
+    r.message=QString("真实路网：%1 · %2 节点 / %3 道路 / %4 有向边；规划限当前工作区域%5")
+        .arg(ds->info().sourceFileName).arg(ds->nodeCount()).arg(ds->wayCount()).arg(ds->edges().size()).arg(note); return r;
+}
+}
 void NavigationWorkflow::load(const ImportResult& entry,double lat,double lon,double radiusKm) {
     stopNavigation();
     pendingDataset_=entry;
     run("加载路网",[entry,lat,lon,radiusKm](auto c) {
-        WorkflowResult r; std::shared_ptr<const data::OsmxDataset> ds;
-        if(entry.sourceFormat=="osmx") {
-            const auto parsed=data::OsmxParser().parse(QDir(entry.cachePath).filePath("data.osmx"),{},
-                {{},{},[c]{return c->load();}});
-            if(!parsed.ok()) { throw std::runtime_error(parsed.error.toString().toStdString()); }
-            ds=parsed.dataset;
-        } else {
-            if(!std::isfinite(lat)||!std::isfinite(lon)||std::abs(lat)>85||std::abs(lon)>180||
-                !std::isfinite(radiusKm)||radiusKm<0.2||radiusKm>10) throw std::runtime_error("区域中心或半径无效");
-            const double dy=radiusKm*1000/111195.08,dx=dy/std::cos(lat*std::acos(-1.0)/180);
-            r.loadedArea={std::max(-85.,lat-dy),std::max(-180.,lon-dx),std::min(85.,lat+dy),std::min(180.,lon+dx),true};
-            ds=data::ImportedDataset(entry.cachePath).roads(r.loadedArea,c);
-        }
-        r.network=buildNetwork(ds,c); r.ok=true; r.count=int(ds->edges().size());
-        r.message=QString("真实路网：%1 · %2 节点 / %3 道路 / %4 有向边；规划限当前工作区域")
-            .arg(ds->info().sourceFileName).arg(ds->nodeCount()).arg(ds->wayCount()).arg(ds->edges().size()); return r;
+        return loadRoads(entry,{QPointF(lon,lat)},radiusKm,false,c,[c](auto ds){return buildNetwork(ds,c);});
+    });
+}
+void NavigationWorkflow::loadNearRoads(const ImportResult& entry,const QVector<QPointF>& candidates,double radiusKm) {
+    stopNavigation();
+    pendingDataset_=entry;
+    run("加载路网",[entry,candidates,radiusKm](auto c) {
+        return loadRoads(entry,candidates,radiusKm,true,c,[c](auto ds){return buildNetwork(ds,c);});
     });
 }
 void NavigationWorkflow::plan(QPointF start,QPointF end) {

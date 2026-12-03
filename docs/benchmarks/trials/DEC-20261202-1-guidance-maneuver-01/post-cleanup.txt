@@ -1,0 +1,11 @@
+PASS   : GuidanceTests::initTestCase()
+PASS   : GuidanceTests::scenariosMatchExpectedManeuvers()
+PASS   : GuidanceTests::roadNamesAndSpeedLimits()
+PASS   : GuidanceTests::phrases()
+PASS   : GuidanceTests::announcerSequence()
+PASS   : GuidanceTests::announcerStartNearTurn()
+QINFO  : GuidanceTests::realRoutesTiming() d08fd759-a0e9-44fe-aa9f-183e20a53580.sqlite routes 100 km 502.513 maneuvers/km 1.75518 ms median 0.159196 p95 0.289842 cold-first 0.342421
+QINFO  : GuidanceTests::realRoutesTiming() 2e6d5a8a-5aeb-45c3-b868-a291527e2d47.sqlite routes 100 km 359.925 maneuvers/km 2.25325 ms median 0.466592 p95 0.73163 cold-first 1.26518
+PASS   : GuidanceTests::realRoutesTiming()
+PASS   : GuidanceTests::cleanupTestCase()
+Totals: 8 passed, 0 failed, 0 skipped, 0 blacklisted, 735ms

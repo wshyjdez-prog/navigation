@@ -39,7 +39,14 @@ cmake --build build -j1
 ./build/p1-navigation
 ```
 
-进入“地图”，右键设置起点和终点，点击“计算路线”；路线出现后点击底部“开始回放”。
+进入“地图”，右键设置起点和终点，点击“导航”（无路线时先规划）。导航中的车辆位置来自“模拟 GPS → FMM 地图匹配”，偏航重算也依赖 FMM，因此需要外部 FMM 程序 `fmm` 与 `ubodt_gen`：
+
+```bash
+sh tools/build-fmm-backend.sh "$HOME/fmm-backend"      # 一次性构建到任意前缀
+cmake -S . -B build -DP1_FMM_BACKEND_DIR="$HOME/fmm-backend/bin"
+```
+
+应用按 环境变量 `P1_FMM_EXECUTABLE`/`P1_UBODT_EXECUTABLE` → 程序旁 `../libexec` → 构建时的 `P1_FMM_BACKEND_DIR` → `PATH` 查找；都找不到时，导航栏显示“无法地图匹配”，地图左下角提示上面的配置方法（只显示真实位置与 GPS 点，不显示车辆、不会重算）。
 
 只验证地图、A*/FMM 和导航仪表盘、暂时没有语音资源时，可在首次配置命令末尾加
 `-DP1_BUILD_VOICE=OFF`。此时“语音助手”入口禁用，其他导航功能不受影响；默认仍构建完整语音模块。

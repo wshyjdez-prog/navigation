@@ -10,6 +10,7 @@
 #include "ui/common/Components.h"
 #include "ui/common/Theme.h"
 #include "ui/map/MapPage.h"
+#include "ui/map/SimulatedDrive.h"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -130,15 +131,19 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
             voiceBridge->announce(ok?QStringLiteral("路线规划完成"):QStringLiteral("路线规划失败，请调整起终点"),false);
     });
     connect(voiceBridge,&VoiceNavigationBridge::zoomRequested,this,[this]{setCurrentPage("map");});
+    // 地图页模拟导航的引导播报（转弯前后、限速、即将到达/到达、偏航重算）。
+    if(auto* drive=map->findChild<ui::SimulatedDrive*>("simulatedDrive"))
+        connect(drive,&ui::SimulatedDrive::announcement,voiceBridge,[voiceBridge](const QString& text,bool urgent){voiceBridge->announce(text,urgent);});
 #endif
     registerPage("algorithms","算法实验","真实路网上的 A* 路径规划与 FMM/HMM 轨迹匹配。",createAlgorithmsPage(theme,workflow,importCacheDirectory));
     connect(qobject_cast<ImportPage*>(registry_["import"].widget), &ImportPage::importFinished, this,
         [this,workflow](const ImportResult& result) { if(result.ok) {
+            // 武汉演示点只在其附近确有道路时使用；否则按道路实际分布取中心，
+            // 不用文件头范围的中心（远处的航线/边界会把它拉到海上）。
             const bool wuhan=result.hasBounds && result.minLat<=30.593 && result.maxLat>=30.593 &&
                 result.minLon<=114.305 && result.maxLon>=114.305;
-            const double lat=wuhan?30.593:(result.minLat+result.maxLat)*0.5;
-            const double lon=wuhan?114.305:(result.minLon+result.maxLon)*0.5;
-            workflow->load(result,lat,lon,1.0); setCurrentPage("map"); } });
+            QVector<QPointF> candidates; if(wuhan) candidates.append(QPointF(114.305,30.593));
+            workflow->loadNearRoads(result,candidates,1.0); setCurrentPage("map"); } });
     registerPage("components","组件预览","检查公共控件与交互状态。此页为独立演示，不导入业务数据。",makeGallery());
     registerPage("settings","设置与帮助","让工作台适合你。偏好仅在本次会话中保留。",makeSettings());
     connect(&theme_, &Theme::changed, this, &MainWindow::refreshNavigation);

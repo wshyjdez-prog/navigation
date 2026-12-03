@@ -167,6 +167,30 @@ void describeEntry(ReplannedRoute& result, const GraphData& graph, const RoadNet
     }
 }
 
+// Reroute from where the vehicle is heading (1 号，2026-12-02，组员授权修改 3 号重算起点):
+// the rest of the directed edge the vehicle is matched to, then A* from that edge's end
+// node. Planning from the node nearest to the matched point could start behind the
+// vehicle or need a U-turn; a stationary vehicle's matched direction also flips between
+// the two directed edges of a two-way road, so describeEntry() found no forward entry and
+// the candidate was rejected. Starting with the trigger edge anchors the new route on it.
+// A failed status (edge not in this graph, no path) falls back to planOnSnapshot.
+algorithms::RoutePath forwardPlan(const RoadNetwork& network, const GraphData& graph, RouteMode mode,
+                                  EdgeId current, QPointF target, const algorithms::Cancellation& token) {
+    algorithms::RoutePath failed;
+    const auto it = std::find_if(graph.edges.cbegin(), graph.edges.cend(),
+                                 [current](const auto& edge) { return edge.id == current; });
+    if (it == graph.edges.cend() || it->geometry.size() != 2 || it->to.value == 0) return failed;
+    auto path = planFromNode(network, graph, mode, quint32(it->to.value - 1), target, token);
+    if (path.status != algorithms::RouteStatus::Success) return path;
+    if (path.edges.empty()) path.geometry.clear();  // already at the destination node
+    path.nodes.insert(path.nodes.begin(), it->from);
+    path.edges.insert(path.edges.begin(), it->id);
+    path.geometry.insert(path.geometry.begin(), it->geometry.begin(), it->geometry.end());
+    path.total_distance_m += it->length_m;
+    path.total_cost_m += it->cost_m;
+    return path;
+}
+
 bool validFix(const contracts::PositionSample& fix) {
     const auto& p = fix.coordinate;
     auto nonnegative = [](const std::optional<double>& value) {
@@ -235,7 +259,9 @@ struct NavigationWorkflow::Live {
             (input && input->thread() != owner.thread()) ||
             requested.fixGapMs <= 0 || requested.matchTimeoutMs <= 0 ||
             requested.resourceAuditIntervalMs <= 0 || requested.resourceAuditBudgetMs <= 0 ||
-            requested.rerouteTimeoutMs <= 0 || requested.windowSize < 2 || requested.windowSize > 256)
+            requested.rerouteTimeoutMs <= 0 || requested.windowSize < 2 || requested.windowSize > 256 ||
+            requested.ubodtDeltaM <= 0 || requested.matching.candidates <= 0 ||
+            !(requested.matching.reverseTolerance >= 0 && requested.matching.reverseTolerance <= 1))
             return false;
         stop(false);
         options = std::move(requested);
@@ -364,6 +390,7 @@ struct NavigationWorkflow::Live {
         ++fixEpoch;
         pending.reset();
         state.match.reset();
+        state.displayMatch.reset();
         state.matchedEdge.reset();
         confirmed.reset();
         state.windowPoints = 0;
@@ -401,7 +428,7 @@ struct NavigationWorkflow::Live {
         matchFix = *std::exchange(pending, std::nullopt);
         matchContext = context();
         const contracts::MapMatchRequest request{++requestCount, matchFix.coordinate, matchFix.seq, state.routeId};
-        matchId = matcher->requestMatch(request);
+        matchId = matcher->requestMatch(request, matchFix.horizontalAccuracyM);
         if (!matchId) {
             clearDeviation();
             state.matchStatus = FmmStatus::InvalidInput;
@@ -441,7 +468,7 @@ struct NavigationWorkflow::Live {
                     result.graph = std::make_shared<const GraphData>(NavigationWorkflow::drivingGraph(*snapshot, token));
                 else result.graph = std::shared_ptr<const GraphData>(snapshot, &snapshot->graph());
                 result.matching = prepareMatchingNetwork(*snapshot, *result.graph, version, token,
-                    config.fmmExecutable, config.ubodtExecutable, config.matchTimeoutMs);
+                    config.fmmExecutable, config.ubodtExecutable, config.matchTimeoutMs, config.ubodtDeltaM);
             } catch (const MatchingNetworkError& e) {
                 result.failure = e.status;
                 result.error = QString::fromUtf8(e.what());
@@ -491,6 +518,8 @@ struct NavigationWorkflow::Live {
             const auto p = snapshot->unproject({point.x, point.y});
             return std::optional<contracts::GeoCoordinate>{{contracts::CoordinateSystem::WGS84, p.y(), p.x(), {}}};
         };
+        config.candidates = options.matching.candidates;
+        config.reverseTolerance = options.matching.reverseTolerance;
         config.auditIntervalMs = options.resourceAuditIntervalMs;
         config.auditBudgetMs = options.resourceAuditBudgetMs;
         config.auditStarted = options.resourceAuditStarted;
@@ -502,6 +531,8 @@ struct NavigationWorkflow::Live {
         matcher = std::make_unique<algorithms::FmmMapMatcher>(
             std::move(config), std::move(transform), options.windowSize, &owner);
         matcher->setReferenceRoute(state.routeId, owner.state_.routeGeometry);
+        matcher->setAdaptiveError(algorithms::FmmAdaptiveError{});
+        matcher->setRouteSnap(true);
         connect(matcher.get(), &algorithms::FmmMapMatcher::matchReady, &owner,
             [this](const contracts::MapMatchResult& match) { matched(match); });
         const auto session = state.sessionId;
@@ -598,6 +629,12 @@ struct NavigationWorkflow::Live {
             };
             append(owner.state_.observations, geographic(fix.coordinate));
             append(owner.state_.matched, geographic(*match.matched));
+            // Display only: the newest matched position even when its fix has been superseded
+            // (FMM slower than the fix interval would otherwise never show the vehicle; 1 号
+            // 2026-12-03). state.match stays "latest fix only" for navigation decisions.
+            state.displayMatch = match;
+            emit owner.navigationPositionUpdated();
+            if (!current(stamp) || matchId != match.requestId) return;
         } else confirmed.reset();
         if (!off || gap) clearDeviation();
         if (off) {
@@ -654,7 +691,9 @@ struct NavigationWorkflow::Live {
             result.version = version;
             try {
                 const auto origin = geographic(anchor.matched);
-                result.path = planOnSnapshot(*snapshot, *graph, profile, origin, target, token);
+                result.path = forwardPlan(*snapshot, *graph, profile, anchor.edge, target, token);
+                if (result.path.status != algorithms::RouteStatus::Success)
+                    result.path = planOnSnapshot(*snapshot, *graph, profile, origin, target, token);
                 if (result.path.status == algorithms::RouteStatus::Success) {
                     result.geographic = geographicRoute(*snapshot, result.path.geometry);
                     if (result.geographic.size() < 2) result.error = "重算起点与目的地吸附到同一节点";

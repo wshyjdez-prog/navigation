@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
-find_package(Qt6 6.4.2 EXACT REQUIRED COMPONENTS Widgets Concurrent)
+find_package(Qt6 6.4.2 EXACT REQUIRED COMPONENTS Widgets Concurrent Network)
 find_package(Boost 1.74 REQUIRED)
 include(CTest)
 if(BUILD_TESTING)
@@ -62,6 +62,12 @@ add_library(p1_ui STATIC
     src/app/RoutingProfile.cpp
     src/app/RoutingProfile.h
     src/app/NavigationWorkflow.h
+    src/app/guidance/RouteGuidance.cpp
+    src/app/guidance/RouteGuidance.h
+    src/app/guidance/GuidanceAnnouncer.cpp
+    src/app/guidance/GuidanceAnnouncer.h
+    src/app/location/CurrentLocation.cpp
+    src/app/location/CurrentLocation.h
     ${P1_UI_VOICE_SOURCES}
     src/app/MainWindow.cpp)
 target_include_directories(p1_ui PUBLIC src)
@@ -70,7 +76,12 @@ if(P1_BUILD_VOICE)
     set(P1_UI_VOICE_LIBRARIES p1_voice)
     target_compile_definitions(p1_ui PUBLIC P1_VOICE_AVAILABLE=1)
 endif()
-target_link_libraries(p1_ui PUBLIC p1_ui_common p1_import_page Qt6::Widgets p1_renderer ${P1_UI_VOICE_LIBRARIES} PRIVATE Qt6::Concurrent)
+target_link_libraries(p1_ui PUBLIC p1_ui_common p1_import_page Qt6::Widgets p1_renderer ${P1_UI_VOICE_LIBRARIES} PRIVATE Qt6::Concurrent Qt6::Network)
+# 1 号：地图页真实定位（4 号 GeoClue2 LocationAdapter）；Qt6::DBus 缺失时只保留模拟定位。
+if(TARGET p1_pal_location)
+    target_link_libraries(p1_ui PUBLIC p1_pal_location)
+    target_compile_definitions(p1_ui PUBLIC P1_GEOCLUE2_AVAILABLE=1)
+endif()
 target_compile_options(p1_ui PRIVATE
     "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
     "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
@@ -117,6 +128,22 @@ add_subdirectory(src/navigation)
 if(NOT P1_NAVIGATION_REAL_PLANNER OR NOT P1_ALGORITHMS_BUILD_FMM_ADAPTER)
     message(FATAL_ERROR "The business workflow requires the selected A* and FMM adapters")
 endif()
+# 1 号：地图匹配后端（FMM fmm/ubodt_gen，tools/build-fmm-backend.sh 构建）的默认位置。
+# 应用按 环境变量 → ../libexec → 本目录 → PATH 查找；未找到时地图页导航会提示并无法地图匹配。
+set(P1_FMM_BACKEND_DIR "" CACHE PATH "Directory holding the FMM fmm and ubodt_gen programs used by the app")
+if(NOT P1_FMM_BACKEND_DIR AND P1_FMM_EXECUTABLE)
+    get_filename_component(p1_fmm_default_dir "${P1_FMM_EXECUTABLE}" DIRECTORY)
+    set(P1_FMM_BACKEND_DIR "${p1_fmm_default_dir}" CACHE PATH "Directory holding the FMM fmm and ubodt_gen programs used by the app" FORCE)
+endif()
+if(P1_FMM_BACKEND_DIR)
+    if(NOT EXISTS "${P1_FMM_BACKEND_DIR}/fmm" OR NOT EXISTS "${P1_FMM_BACKEND_DIR}/ubodt_gen")
+        message(WARNING "P1_FMM_BACKEND_DIR=${P1_FMM_BACKEND_DIR} 下缺少 fmm 或 ubodt_gen")
+    endif()
+    target_compile_definitions(p1_ui PRIVATE "P1_FMM_BACKEND_DIR=\"${P1_FMM_BACKEND_DIR}\"")
+    message(STATUS "FMM back end for the app: ${P1_FMM_BACKEND_DIR}")
+else()
+    message(STATUS "FMM back end not configured (P1_FMM_BACKEND_DIR): map-page navigation needs P1_FMM_EXECUTABLE/P1_UBODT_EXECUTABLE, ../libexec or PATH")
+endif()
 target_link_libraries(p1_ui PUBLIC
     p1_algorithms_astar
     p1_algorithms_roadmodel
@@ -130,26 +157,32 @@ if(BUILD_TESTING)
     set_tests_properties(tile-pyramid PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     qt_add_executable(p1-business-tests tests/BusinessTests.cpp)
     target_link_libraries(p1-business-tests PRIVATE p1_ui Qt6::Test)
-    add_test(NAME business-workflow COMMAND p1-business-tests regionalRoads routeAndCancel uiPipeline automaticMapRegions clarityMenu drivingModeExcludesNonCarRoads routeModeMenu poiSearchGoHere mapNavigateGpsAndDrag planningExpandsAreaWhenRouteLeavesIt longRouteUsesTieredNetwork panZoomKeepsVisibleMapBeforeWorkerReturns newestMapRegionWins trackPointsExportAndMatch malformedTrajectory)
+    if(P1_FMM_BACKEND_DIR)
+        target_compile_definitions(p1-business-tests PRIVATE P1_FMM_BACKEND_DIR_CONFIGURED=1)
+    endif()
+    add_test(NAME business-workflow COMMAND p1-business-tests regionalRoads routeAndCancel uiPipeline automaticMapRegions clarityMenu drivingModeExcludesNonCarRoads routeModeMenu poiSearchGoHere mapNavigateGpsAndDrag mapRealLocationSelector mapLocateMe matchingBackendLookup planningExpandsAreaWhenRouteLeavesIt longRouteUsesTieredNetwork panZoomKeepsVisibleMapBeforeWorkerReturns newestMapRegionWins trackPointsExportAndMatch malformedTrajectory)
     set_tests_properties(business-workflow PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     qt_add_executable(p1-live-navigation-tests tests/LiveNavigationTests.cpp)
     target_link_libraries(p1-live-navigation-tests PRIVATE p1_ui p1_navigation Qt6::Test)
-    add_test(NAME member3-live-geometry COMMAND p1-live-navigation-tests routeGeometry invalidStart)
+    add_test(NAME member3-live-geometry COMMAND p1-live-navigation-tests routeGeometry invalidStart
+        adaptiveMatchError routeSnapPrior)
+    # 1 号：定位到我的位置（GeoClue2 优先，IP 定位兜底；测试源 + 本地 JSON，不联网）。
+    add_test(NAME map-current-location COMMAND p1-live-navigation-tests currentLocationResponses currentLocationFallback)
     if(UNIX AND P1_FMM_EXECUTABLE)
         get_filename_component(p1_fmm_bin "${P1_FMM_EXECUTABLE}" DIRECTORY)
         set(P1_UBODT_EXECUTABLE "${p1_fmm_bin}/ubodt_gen" CACHE FILEPATH "FMM UBODT generator for live navigation tests")
     endif()
     if(UNIX AND P1_FMM_EXECUTABLE AND EXISTS "${P1_UBODT_EXECUTABLE}")
         add_test(NAME member3-live-fmm COMMAND p1-live-navigation-tests replayWindowAndGap
-            deviationAndReroute unreachableCooldown recoverBackends stopWithWorkInFlight missingBackendRecovers)
+            deviationAndReroute rerouteStartsOnCurrentEdge unreachableCooldown recoverBackends stopWithWorkInFlight missingBackendRecovers)
         add_test(NAME member3-live-fix-regressions COMMAND p1-live-navigation-tests
             gapAndStaleRegression missingDbfRegression movingCandidate incomingEdgeRemainsOnRoute
             cancelledRerouteRetainsPhysicalSlot
             candidateWaitsForLatest incompatibleCandidate sixSecondIntegrity initialPreparationRejected
             legalEmptyTableAndManualMatching preparationBudgetRecovers integrityBudgetStops)
         # 1 号：地图页模拟导航全链路（真值 → 模拟 GPS → 真实 FMM → 拖离路线偏航 → 重算 → 到达）。
-        add_test(NAME map-simulated-drive-fmm COMMAND p1-live-navigation-tests simulatedDriveMatchesReroutesAndArrives)
+        add_test(NAME map-simulated-drive-fmm COMMAND p1-live-navigation-tests simulatedDriveMatchesReroutesAndArrives realLocationDrive slowMatchingStillShowsVehicle dragJustOffRouteResumes)
         set_tests_properties(map-simulated-drive-fmm PROPERTIES TIMEOUT 180 ENVIRONMENT
             "QT_QPA_PLATFORM=offscreen;P1_FMM_EXECUTABLE=${P1_FMM_EXECUTABLE};P1_UBODT_EXECUTABLE=${P1_UBODT_EXECUTABLE}")
         set_tests_properties(member3-live-fmm member3-live-fix-regressions PROPERTIES TIMEOUT 180 ENVIRONMENT
@@ -157,6 +190,10 @@ if(BUILD_TESTING)
     else()
         message(STATUS "Real live FMM tests require Linux, P1_FMM_EXECUTABLE and P1_UBODT_EXECUTABLE")
     endif()
+    # 1 号：导航语音引导（转弯识别方案 B、道路名/限速、播报调度），DEC-20261202-1-guidance-maneuver-01。
+    qt_add_executable(p1-guidance-tests tests/GuidanceTests.cpp tests/GuidanceScenarios.h)
+    target_link_libraries(p1-guidance-tests PRIVATE p1_ui Qt6::Test)
+    add_test(NAME navigation-guidance COMMAND p1-guidance-tests)
     qt_add_executable(p1-navigation-sim-tests tests/NavigationSimulationTests.cpp)
     target_link_libraries(p1-navigation-sim-tests PRIVATE p1_ui p1_navigation Qt6::Test)
     add_test(NAME navigation-simulation COMMAND p1-navigation-sim-tests)

@@ -163,6 +163,40 @@ private slots:
         QCOMPARE(data.summary().warnings,r.warnings);
         QCOMPARE(p1::data::visitMapAreas(data.summary(),{},[](const auto&){},{}).skipped,quint64(2));
     }
+    // Header bounds stretched across the sea by one long way (like a
+    // Singapore extract with ferries): the default centre must follow the
+    // roads, not the middle of the header rectangle.
+    void roadCenterFollowsRoads() {
+        QTemporaryDir dir; const auto source=dir.filePath("source.osm");
+        write(source,"<osm version=\"0.6\"><bounds minlat=\"-6.12\" minlon=\"80.62\" maxlat=\"34.97\" maxlon=\"140.67\"/>"
+            "<node id=\"1\" lat=\"1.3000\" lon=\"103.8500\"/><node id=\"2\" lat=\"1.3000\" lon=\"103.8510\"/>"
+            "<node id=\"3\" lat=\"1.3010\" lon=\"103.8510\"/><node id=\"4\" lat=\"1.3010\" lon=\"103.8500\"/>"
+            "<node id=\"5\" lat=\"1.3020\" lon=\"103.8520\"/><node id=\"6\" lat=\"20.0\" lon=\"130.0\"/>"
+            "<way id=\"10\"><nd ref=\"1\"/><nd ref=\"2\"/><tag k=\"highway\" v=\"residential\"/></way>"
+            "<way id=\"11\"><nd ref=\"2\"/><nd ref=\"3\"/><tag k=\"highway\" v=\"residential\"/></way>"
+            "<way id=\"12\"><nd ref=\"3\"/><nd ref=\"4\"/><tag k=\"highway\" v=\"residential\"/></way>"
+            "<way id=\"13\"><nd ref=\"3\"/><nd ref=\"5\"/><tag k=\"highway\" v=\"service\"/></way>"
+            "<way id=\"14\"><nd ref=\"5\"/><nd ref=\"6\"/><tag k=\"highway\" v=\"trunk\"/></way></osm>");
+        const auto r=p1::data::OsmImportParser(dir.filePath("cache")).parse(source,{},{},{});
+        QVERIFY2(r.ok,qPrintable(r.error)); QVERIFY(r.hasBounds);
+        const p1::data::ImportedDataset data(r.cachePath);
+        const double midLat=(r.minLat+r.maxLat)/2, midLon=(r.minLon+r.maxLon)/2;
+        QCOMPARE(data.roads({midLat-0.01,midLon-0.01,midLat+0.01,midLon+0.01,true},{},true)->wayCount(),quint32(0));
+        const auto center=data.roadCenter();
+        QVERIFY(center);
+        QVERIFY2(center->y()>1.299&&center->y()<1.303&&center->x()>103.849&&center->x()<103.853,
+                 qPrintable(QString("%1,%2").arg(center->y()).arg(center->x())));
+        // Smallest work radius (0.2 km) around the centre still has roads.
+        const double d=200/111195.08;
+        QVERIFY(data.roads({center->y()-d,center->x()-d,center->y()+d,center->x()+d,true})->wayCount()>0);
+        auto cancelled=std::make_shared<std::atomic_bool>(true);
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error, data.roadCenter(cancelled));
+
+        write(source,"<osm version=\"0.6\"><node id=\"1\" lat=\"1.3\" lon=\"103.85\"><tag k=\"amenity\" v=\"cafe\"/></node></osm>");
+        const auto empty=p1::data::OsmImportParser(dir.filePath("empty")).parse(source,{},{},{});
+        QVERIFY2(empty.ok,qPrintable(empty.error));
+        QVERIFY(!p1::data::ImportedDataset(empty.cachePath).roadCenter());
+    }
     void unsortedInputIsRejected() {
         QTemporaryDir dir; const auto source=dir.filePath("source.osm");
         write(source,"<osm version=\"0.6\"><way id=\"10\"><nd ref=\"1\"/><nd ref=\"2\"/><tag k=\"highway\" v=\"primary\"/></way>"

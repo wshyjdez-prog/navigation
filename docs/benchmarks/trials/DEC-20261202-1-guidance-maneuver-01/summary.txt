@@ -1,0 +1,16 @@
+synthetic A geometric: expected 5 detected 28 tp 5 precision 0.178571 recall 1 kind-exact 5/5
+synthetic B topology: expected 5 detected 5 tp 5 precision 1 recall 1 kind-exact 5/5
+wuhan: nodes 15108 edges 26629 load+build 57 ms
+wuhan: routes 100 (attempts 213) km 502.513
+  A geometric: maneuvers/km 2.21686 non-junction 216 (19.3896%) ms median 0.112561 p95 0.216042 routes/s 8099.84
+  B topology : maneuvers/km 1.75518 non-junction (road-change corners >=45°) 3 (0.340136%) ms median 0.181135 p95 0.341655 routes/s 5332.43 cold-first 0.383595 ms reverse-index 0.159218 MiB
+  B >=45° turns 741, also reported by A (same side, 25 m) 741; A >=45° at junctions missing in B 2 of A >=45° 770
+  speed-limit coverage 0% of route length
+  A non-junction examples (atM,road turn vertices): 6070, 21° 135 | 6091, -21° 135 | 6141, -24° 135 | 6149, -32° 135 | 6201, 23° 135 | 6208, 30° 135 | 6230, 20° 135 | 5001,沙湖路 -90° 107
+singapore: nodes 78129 edges 132434 load+build 254 ms
+singapore: routes 100 (attempts 187) km 359.925
+  A geometric: maneuvers/km 3.57297 non-junction 391 (30.4044%) ms median 0.191427 p95 0.343698 routes/s 5060.69
+  B topology : maneuvers/km 2.25325 non-junction (road-change corners >=45°) 24 (2.95931%) ms median 0.491675 p95 0.801313 routes/s 2002 cold-first 1.19004 ms reverse-index 0.803238 MiB
+  B >=45° turns 648, also reported by A (same side, 25 m) 646; A >=45° at junctions missing in B 4 of A >=45° 624
+  speed-limit coverage 97.1048% of route length
+peak RSS 83868 KiB

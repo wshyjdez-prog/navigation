@@ -1,0 +1,32 @@
+== iter2/runs-baseline.csv
+bedok,9.79,4
+cbd,5.01,3
+orchard,4.14,1
+thomson-n2s,7.69,2
+thomson-s2n,13.45,3
+toapayoh-e2w,5.82,0
+toapayoh-w2e,8.75,1
+== iter2/runs-A.csv
+bedok,15.35,8
+cbd,5.62,3
+orchard,7.98,6
+thomson-n2s,10.67,5
+thomson-s2n,20.34,4
+toapayoh-e2w,13.98,2
+toapayoh-w2e,11.90,2
+== iter2/runs-B.csv
+bedok,3.57,4
+cbd,1.81,1
+orchard,2.19,1
+thomson-n2s,2.21,1
+thomson-s2n,6.12,2
+toapayoh-e2w,5.01,1
+toapayoh-w2e,4.38,0
+== post-cleanup/runs-final.csv
+bedok,3.33,4
+cbd,1.62,1
+orchard,1.92,1
+thomson-n2s,2.04,1
+thomson-s2n,5.49,2
+toapayoh-e2w,4.11,1
+toapayoh-w2e,2.37,0
