@@ -13,7 +13,7 @@
 | 模拟导航：模拟 GPS 轨迹驱动，可暂停/加速/回放 | `MockLocationSource`（确定性回放）+ `NavigationSession`（应用侧装配层） | `navigation-location`、`navigation-session`（6 场景）；CLI 演示 |
 | LOCATION 权限 | GeoClue2 授权三路径（桌面代理/白名单/Flatpak app-id） | [location-adapter.md](location-adapter.md) 第 4 节 |
 
-**已知边界（如实）**：状态机/会话尚未接入应用页面（UI 呈现归 5 号、页面注册归 1 号；5 号已有模拟导航界面，快照来源对齐后接线）；偏航偏离量为脚本/匹配器注入，FMM 单次约 47 s（`NAVIT-20261127-1-track-matching-01`）不适合逐帧实时匹配，偏离量来源待 4/3 号商定；真实取位属第 4 次真机联调。
+**已知边界（如实）**：状态机/会话尚未接入应用页面（UI 呈现归 5 号、页面注册归 1 号；5 号已有模拟导航界面，快照来源对齐后接线）；偏离量与沿程距离按既定分工归 3 号（`MapMatchResult` 两字段），但其 FMM 实现明确不填且单次约 47 s（`NAVIT-20261127-1-track-matching-01`）不适合逐帧实时匹配——当前由会话内置 `RouteDeviationCalculator`（Boost.Geometry 点到折线投影，方案 B 过渡）自动应答，偏航重算按"偏航点→回连垂足→原路线剩余"合成回连折线续接几何（`DEC-20261203-4-plan-b-deviation-01` 及二次修复，最终归属仍为 3 号方案 A 接口）；真实取位已走通（GeoClue2 静态源），动态移动定位属第 4 次真机联调。
 
 ## 2. 结构
 

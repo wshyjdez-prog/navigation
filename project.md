@@ -584,3 +584,13 @@ Navit 对标报告 ID、双方基线、主要差异、限制/未测或不适用�
 - ①进度表 4 号行补 12-02 交付摘要（PR #19–#26，全量 CTest 29 项，缺口更新为：GeoClue2 真机/G6 联调第 4 次、会话接应用归 1/5 号、偏离量归 3 号）。
 - ②`NAVIT-20261202-4-navigation-engine-01` 在 main `d1e4f80` 复测修正（基线/结果统一，附修订说明）：全新构建 0 错误、4 号零警告；全量 CTest 29/29（288.59 s）；demo 3 次墙钟 0.72/0.72/0.73 s、RSS 11,316/11,332/11,348 KB。原始数据落 `docs/benchmarks/navit/NAVIT-20261202-4-navigation-engine-01/`（environment/run×3/ctest/sha256）。受阻报告 `NAVIT-20261101-4-planner-bridge-01` 补复现命令与"日志当时未留存，如实登记不回填"说明。
 - ③`assignment2-bench`（`e0c2626`，2026-11-23 完成未推送）经 **PR #26** 合入 main：`p1_algorithms_route_bench`（Boost 同图 5 算法对比，交叉验证）。VM 实测入 `docs/benchmarks/route-algorithm-bench/`（`run-20261202.json`），决策入 `DEC-20261202-4-route-bench-01`，ai_log 对话 33。
+
+### 2026-12-03：4 号方案 B 落地 + GeoClue2 真实取位 + 二次修复/再修（偏航、沿程、引导展示）
+
+- 负责人：4。状态：**已完成**（`DEC-20261203-4-plan-b-deviation-01/02/03`；PR #28–#31 合入 main，`f95f614` 前指向再修分支）。
+- ①**方案 B 偏离量/沿程来源落地**（PR #28/#29）：`RouteDeviationCalculator`（Boost.Geometry cross_track，R=6371008.8 与 1 号 roadmodel 同口径）算点到路线折线距离；`NavigationSession` 内置该源自动应答 `mapMatchRequested`；`sphericalBearingDeg` 手写 atan2 换 Boost azimuth 算法、`GeoProjector` 等距圆柱换 tmerc。VM 全量 CTest 30/30。
+- ②**GeoClue2 真实取位成功路径**（PR #30）：geoclue 2.7 静态源（`/etc/geolocation`）走通 Active+首个样本（geoclue 手册公开示例坐标，非真实位置）；补门控测试 `staticSourceRealFix`（含真实 `(tt)` Timestamp 报文，补上 `QDBusArgument` 分支无法单测的缺口）。文档 `docs/location-adapter.md` 第 6 节。
+- ③**二次修复**（PR #31）：内置源补填 `alongRouteDistanceM`（此前只有横向偏离，真实流程到不了"到达"、剩余距离与转向提示不更新）；重算后合成"偏航点→回连垂足→原路线剩余"回连折线（此前每趟仅检测一次偏航）。
+- ④**再修**（本轮，待推送）：重算剩余距离按折线弧长（回连折线合成提前到 `RerouteRequested` 时交给装饰器，中文引导+弧长 totalDistanceM，避免拐弯路线提前判到达）；快照 `guidance` 放下一条未执行 + 距离实时换算（契约第 113 行相对距离口径）。补 L 形偏航后到达测试。
+- 验证：VM 构建 0 错误 0 警告；全量 CTest **30/30**（再修后 259.26s）。
+- 边界（如实）：判定逻辑（15m/3s 阈值、去重）零改动；偏离量/沿程最终归属仍为 3 号方案 A 接口（3 号确认原文待补）；会话接应用页面归 1/5 号、语音桥接真实状态机未做、端到端录屏未做。

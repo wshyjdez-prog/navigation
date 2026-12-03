@@ -761,3 +761,27 @@ Windows Qt 6.12 Release 预检中 A 相对 B 的中位耗时低约 3.0%，P95 �
 - 同批开源口径收尾（同指示"把1、2、6也同步完善"）：`sphericalBearingDeg` 手写 atan2 换 Boost.Geometry azimuth；`GeoProjector` 第 2 次自写等距圆柱投影换 1 号 roadmodel 同款 srs proj4 tmerc（WGS84 椭球，新增 `inverse()`，往返实测 ~1.5e-9 m，远小于 3 号 locateNode 1e-6 m 容差）。
 - 验证：VM 全新构建（Debug，真实规划器开关开）0 错误 0 警告；全量 CTest **30/30**（新增 `navigation-route-deviation` 7 例 0.04s；`navigation-session` 增 2 例——无任何脚本匹配器时偏航触发+自动重算+回归不误触发、内置源可关闭）。
 - 状态：已合入 main（PR #28，`18a0e0f`）；3 号边界确认待补。
+
+### DEC-20261203-4-plan-b-deviation-02：方案 B 二次修复——补沿程距离 + 重算几何连续性
+
+- 负责人/日期：4 / 2026-12-03，第 3 次作业（偏航重算 15% 与状态机/到达 20% 收口）。来源：用户提供两处新问题核对，逐项在源码核实属实后修复。
+- 背景（两处缺陷，同属方案 B 首版的遗漏）：
+  1. **到不了"到达"、剩余距离与转向提示不更新**：状态机推进转向提示、算剩余距离、判到达都依赖 `MapMatchResult::alongRouteDistanceM`，但内置源首版只填 `distanceToRouteM`（横向偏离），3 号也保持空 → 真实流程（`startSimulated(请求,路线)` 无脚本）回放到终点仍是 Navigating、剩余距离恒定、转向恒"出发"、Arrived 0 次。
+  2. **每趟导航只能检测一次偏航**：重算采纳后（`RouteUpdated`）内置偏离量一律 `clearRoute()`，而 `StubRoutePlanner` 重算返回的新路线无几何 → 之后再偏离也检不出。
+- 修复（提交经 PR #31 合入 main，`1dc91b3`/`f95f614`）：
+  1. `RouteDeviationCalculator` 新增点到折线投影 `projectOntoPolyline`（横向偏离 + 沿程弧长 + 垂足 + 段下标；aviation formulary 沿程与 cross_track 正交分解自洽，slerp 垂足，线前/线后钳制端点）；`rerouteConnectBackPolyline` 重算回连折线合成（偏航点→投影垂足→原路线剩余）。
+  2. `NavigationSession`：内置源自动应答同时填 `distanceToRouteM` 与 `alongRouteDistanceM`；`RouteUpdated`（重算）时按回连折线合成接入证据（偏航可再次触发），合成失败/无基准才如实清空；新增 3 参 `startSimulated(请求, 折线, 自备轨迹)`。
+  3. `GuidanceRoutePlanner`：注入生效时 `totalDistanceM` 按折线累计弧长重算、`totalDurationSec` 同比例折算（与 `instructions.distanceToManeuverM` 及会话沿程同基准，消除弧长 vs 直线距离混用）。
+- 验证：VM 构建 0 错误 0 警告；全量 CTest **30/30**（204.69s）；新增 `builtinSimulatedJourneyToArrival`（无脚本到 Arrived）与 `builtinDeviationTriggersTwice`（两次偏航）均通过。
+- 边界：判定逻辑（15m/3s 阈值、去重）零改动；最终归属仍为 3 号方案 A 接口（见 DEC-20261203-4-plan-b-deviation-01，3 号确认待补）。
+- 记录：本节；project.md 进度表 12-03；navigation-state-machine.md 边界同步。
+
+### DEC-20261203-4-plan-b-deviation-03：方案 B 再修——重算剩余距离按折线弧长 + 快照引导放下一条
+
+- 负责人/日期：4 / 2026-12-03。来源：用户提供三处新问题核对（重算剩余距离偏小提前到达、转向提示显示已走过路口且距离不实时、记录未同步），前两处代码缺陷属实并修复，第三处为记录补录。
+- 问题 1（严重）：重算采纳后 `route_` 仍是 `StubRoutePlanner` 结果——`totalDistanceM` 按起终点**直线距离**算、指令是两条英文占位（"Depart (stub)"/"Arrive…"），而偏离计算用的是合成回连折线（真实弧长）→ "已走距离按真实路线、总长按直线"，拐弯路线（如 L 形）剩余距离偏小、离终点还有几百米就判到达。仓库偏航测试全用南北向直线，直线距离=路线长度，故未暴露。
+  - 修复：把回连折线合成从"重算结果回来以后（`RouteUpdated`）"提前到"**发出重算请求时（`RerouteRequested`）"——会话在 `RerouteRequested` 时合成回连折线并 `setPolyline` 交给 `GuidanceRoutePlanner`，重算结果回来经折线注入生成**中文引导**、`totalDistanceM` 按回连折线弧长算，偏离计算再用同一条折线。补 L 形折线偏航后到达测试（`builtinRerouteOnLShapedRouteReachesArrival`，断言重算后 totalDistanceM > 直线距离且正常到达）。
+- 问题 2：契约（`NavigationTypes.h` 第 113 行）规定 `distanceToManeuverM` 是"从当前位置到动作点的沿路线距离"，但快照放的是 `instructions_[guidanceIndex_]`（已走过的路口）且距离写死为"从起点算"的绝对弧长；拐弯前一直显示"出发"、拐完才显示"左转"、到达时没切到"到达"。
+  - 修复：快照 `guidance` 改放"下一条未执行"指令（`guidanceIndex_+1`，末端取到达），`distanceToManeuverM` 动态换算为"动作点沿程位置 − 已走距离"（新增 `alongRouteDistanceM_` 成员，`applyRoute`/`abortToIdle`/`start` 重置）；到达时展示"到达目的地"。`guidanceUpdated` 事件流语义不变。对应测试（state-machine 两处、guidance 一处）按新语义更新。
+- 验证：VM 构建 0 错误 0 警告；全量 CTest **30/30**（259.26s）；`navigation-state` 32/32、`navigation-guidance` 15/15、`navigation-session` 14/14（含 L 形偏航到达）。
+- 记录：本节；project.md 进度表 12-03；navigation-state-machine.md 边界同步。
