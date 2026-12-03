@@ -747,3 +747,17 @@ Windows Qt 6.12 Release 预检中 A 相对 B 的中位耗时低约 3.0%，P95 �
 - 实测（2026-12-02，统一 VM，Debug 构建，`docs/benchmarks/route-algorithm-bench/run-20261202.json`）：搜索阶段 A*(欧氏) ≈ A*(h=0) ≈ Dijkstra(早停) 同量级；Bellman-Ford 慢 1–2 个数量级（19600 节点超时保护仅 1 次）；3 号 findRoute 端到端平均约为纯搜索 4–5 倍（1024 节点 15.4 ms vs ~4 ms）——开销主要在图校验+坐标转换。
 - 限制（如实）：Debug 构建（Release 未测）；合成网格路网非真实 OSM；10 次/规模样本分位数稳定性有限。
 - 记录：ai_log 对话 33；project.md 进度表 4 号行引用。
+
+### DEC-20261203-4-plan-b-deviation-01：偏航偏离量来源——先按方案 B 实现（过渡）
+
+- 负责人/日期：4 / 2026-12-03，第 3 次作业（偏航重算 15% 真实触发收口）。
+- 背景：偏航判定需要"当前位置到既定路线的距离"。3 号 MapMatcher 的 `distanceToRouteM` 明确保持空（FMM 的 error 是到道路距离，不能冒充到既定路线的偏离，`FMM_INTEGRATION.md`），且 FMM 单次约 47 s（`NAVIT-20261127-1-track-matching-01`）不适合逐帧调用——真实流程偏航无输入，只有演示脚本注入偏离值时才触发。`docs/navigation-session-integration.md` 第 4 节此前给出两方案：A 3 号提供快速"点到路线距离"接口（符合"偏离量计算归 3 号"的既有边界）；B 4 号用 Boost.Geometry 自算（过渡）。
+- 决策确认原文（2026-12-03，组员 4 指示）：**"采用方案B。以及把1、2、6也同步完善"**；DEC 补录口径（同日指示）：**"dec补录就写先按方案B实现"**。
+- 方案 B 语义（过渡性质，如实记录）：
+  1. `src/navigation/RouteDeviationCalculator.{h,cpp}`（新增）：点到当前路线折线最近距离，Boost.Geometry cross_track（R=6371008.8，与 1 号 roadmodel、SphericalGeometry 同口径）；
+  2. `NavigationSession` 内置偏离量源自动应答 `mapMatchRequested`（只填 `distanceToRouteM`，其余匹配语义不动）；折线重载的折线一折线双用途（引导注入 + 偏离证据）；重算 `RouteUpdated` 后新路线无几何时如实清空（无证据，防旧折线伪偏离与重算循环）；外接 3 号真实匹配器时 `setBuiltinDeviationEnabled(false)` 让位；
+  3. OffRouteDetector/状态机判定逻辑零改动（15 m/3 s 阈值、去重不动——偏离量本就从外部输入）。
+- 边界变更与 3 号确认（如实）：B 将"算偏离量"从 3 号边界过渡挪至 4 号侧，**3 号确认原文尚未取得**；最终归属仍为 3 号方案 A 接口，将来提供后经 `NavigationSession::deviationSource()` 同一入口换新折线，内置源关闭即回 A。拿到 3 号确认后更新本条。
+- 同批开源口径收尾（同指示"把1、2、6也同步完善"）：`sphericalBearingDeg` 手写 atan2 换 Boost.Geometry azimuth；`GeoProjector` 第 2 次自写等距圆柱投影换 1 号 roadmodel 同款 srs proj4 tmerc（WGS84 椭球，新增 `inverse()`，往返实测 ~1.5e-9 m，远小于 3 号 locateNode 1e-6 m 容差）。
+- 验证：VM 全新构建（Debug，真实规划器开关开）0 错误 0 警告；全量 CTest **30/30**（新增 `navigation-route-deviation` 7 例 0.04s；`navigation-session` 增 2 例——无任何脚本匹配器时偏航触发+自动重算+回归不误触发、内置源可关闭）。
+- 状态：已合入 main（PR #28，`18a0e0f`）；3 号边界确认待补。
