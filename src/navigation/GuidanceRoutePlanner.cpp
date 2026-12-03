@@ -1,6 +1,10 @@
 // 4 号第 3 次作业：引导注入规划装饰器实现。设计与线程约束见头文件。
 #include "navigation/GuidanceRoutePlanner.h"
 
+#include "navigation/SphericalGeometry.h"
+
+#include <cmath>
+
 namespace p1::navigation {
 
 using p1::contracts::NavigationErrorCode;
@@ -43,24 +47,43 @@ void GuidanceRoutePlanner::clearPolyline() {
     polyline_.reset();
 }
 
+double GuidanceRoutePlanner::polylineArcM(
+    const std::vector<p1::contracts::GeoCoordinate>& polyline) {
+    double arcM = 0.0;
+    for (std::size_t i = 0; i + 1 < polyline.size(); ++i) {
+        arcM += haversineM(polyline[i], polyline[i + 1]);
+    }
+    return arcM;
+}
+
 void GuidanceRoutePlanner::onInnerRouteReady(const RoutePlanResult& result) {
     std::optional<std::vector<p1::contracts::GeoCoordinate>> polyline;
     {
         QMutexLocker lock(&polylineMutex_);
         polyline = polyline_; // 拷贝后立刻解锁，生成为纯函数不持锁
     }
+
     if (polyline.has_value() && result.route.has_value()) {
-        // 路线距离字段（totalDistanceM 等）以内层规划器为准原样透传；
-        // 引导沿程距离按折线累计弧长生成——两者口径独立（契约只要求
-        // instructions.distanceToManeuverM 与状态机沿程推进语义一致）。
+        // 路线距离字段（totalDistanceM 等）由内层规划器给出；引导沿程距离按折线
+        // 累计弧长生成——注入生效时把 totalDistanceM 也统一到折线弧长，与
+        // instructions.distanceToManeuverM 及会话内置沿程推进同一基准（沿程口径
+        // 统一，2026-12-03 二次修复）。
         if (const auto generated = GuidanceGenerator::generate(*polyline)) {
             RoutePlanResult enriched = result;
             enriched.instructions = std::move(*generated);
-            // 一次性注入（2026-12-02 修复）：折线消费即失效。偏航重算/下一次
-            // start() 会产生新路线，继续按旧折线注入会得到与路线错配的引导
-            // 与从旧起点起算的距离；调用方（装配层）须随新路线重新 setPolyline。
+            const double arcM = polylineArcM(*polyline);
+            if (arcM > 0.0) {
+                const double innerM = enriched.route->totalDistanceM;
+                if (innerM > 1e-9) {
+                    enriched.route->totalDurationSec *= arcM / innerM; // 保留速度口径
+                }
+                enriched.route->totalDistanceM = arcM;
+            }
             {
                 QMutexLocker lock(&polylineMutex_);
+                // 一次性注入（2026-12-02 修复）：折线消费即失效，偏航重算/下一次
+                // start() 会产生新路线，继续按旧折线注入会得到与路线错配的引导
+                // 与从旧起点起算的距离；调用方（装配层）须随新路线重新 setPolyline。
                 polyline_.reset();
             }
             emit routeReady(enriched);

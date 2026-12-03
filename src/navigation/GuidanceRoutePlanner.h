@@ -13,10 +13,16 @@
 // 引导和从旧起点起算的距离。装配层须随每条新路线重新 setPolyline（会话的
 // 折线重载 startSimulated 即此口径）。clearPolyline 供开程前显式清除。
 //
+// 沿程口径统一（2026-12-03 二次修复）：注入生效时，路线 totalDistanceM 按折线
+// 累计弧长重算（totalDurationSec 同比例折算，保留内层速度口径）——与
+// instructions.distanceToManeuverM（弧长累计）及会话内置沿程推进同一基准；
+// 此前透传内层 stub 的起终点直线距离，与弧长沿程混用会导致剩余距离/到达
+// 判定失真。
+//
 // 线程：随 AsyncPlannerBridge::attachPlanner() 移入工作线程（内层规划器为子对象
-// 一并移入）。setPolyline 由 GUI 线程调用，内部互斥锁保护折线；工作线程在结果
-// 回流时读取。会话层仅在无在途请求时允许 setPolyline，竞态窗口最坏为"新折线
-// 作用于下一次结果"，不破坏正确性。
+// 一并移入）。setPolyline/clearPolyline 可由 GUI 线程调用，内部互斥锁保护折线；
+// 工作线程在结果回流时读取。会话层仅在无在途请求时允许 setPolyline，竞态窗口
+// 最坏为"新折线作用于下一次结果"，不破坏正确性。
 #include "contracts/NavigationController.h"
 #include "navigation/GuidanceGenerator.h"
 
@@ -49,9 +55,12 @@ private slots:
                             const QString& message);
 
 private:
+    // 折线累计弧长（米）；与 SphericalGeometry 同口径 haversine。
+    static double polylineArcM(const std::vector<p1::contracts::GeoCoordinate>& polyline);
+
     p1::contracts::RoutePlanner* inner_ = nullptr; // 子对象，所有权随本类
     QMutex polylineMutex_;
-    std::optional<std::vector<p1::contracts::GeoCoordinate>> polyline_;
+    std::optional<std::vector<p1::contracts::GeoCoordinate>> polyline_; // 一次性注入
 };
 
 } // namespace p1::navigation
