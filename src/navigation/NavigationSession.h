@@ -10,7 +10,14 @@
 // 设计约束：
 //   - 本类只做装配与转发，不新增任何导航行为：五态转换、偏航判定、重算去重
 //     全部在 NavigationStateMachine（契约第 ⑤⑥ 节）；回放语义在 MockLocationSource；
-//     线程模型在 AsyncPlannerBridge。偏离量计算不归本类（3 号边界）。
+//     线程模型在 AsyncPlannerBridge。
+//   - 偏离量来源（方案 B 过渡，2026-12-03）：既定分工归 3 号（MapMatcher 的
+//     distanceToRouteM），但其 FMM 实现不填该值且单次约 47 s 不适合逐帧调用。
+//     会话内置 RouteDeviationCalculator（Boost.Geometry 点到折线距离）自动应答
+//     mapMatchRequested，只填 distanceToRouteM；外接真实匹配器（3 号方案 A 或
+//     脚本化测试匹配器）时应经 setBuiltinDeviationEnabled(false) 关闭，避免同一
+//     匹配请求被双重应答。3 号接口到位后整体替换（入口 mapMatchReady 不变）。
+//     详见 docs/navigation-session-integration.md 第 4 节。
 //   - 所有权：状态机、桥、Mock 源由会话拥有；外部定位源不取得所有权（契约 ②）；
 //     经 usePlanner() 注入的规划器所有权随桥回收。
 //   - 线程：与契约一致，只能在所属（GUI）线程调用。
@@ -31,6 +38,7 @@
 #include "navigation/GuidanceRoutePlanner.h"
 #include "navigation/MockLocationSource.h"
 #include "navigation/NavigationStateMachine.h"
+#include "navigation/RouteDeviationCalculator.h"
 #include "navigation/StubRoutePlanner.h"
 
 #include <QPointer>
@@ -97,6 +105,14 @@ public:
     // ── 匹配结果回流（3 号 MapMatcher 接线点；原样转发状态机） ─────────────
     void mapMatchReady(const p1::contracts::MapMatchResult& result);
 
+    // ── 内置偏离量源（方案 B 过渡，默认开启） ──────────────────────────────
+    // 开启时：会话以 RouteDeviationCalculator（Boost.Geometry）自动应答状态机的
+    // mapMatchRequested，只填 distanceToRouteM（偏航/回归判定证据）；折线重载
+    // startSimulated 的折线即当前路线。关闭时：不自动应答，完全依赖外部匹配器
+    // （3 号真实 MapMatcher / 脚本化测试匹配器）。无已知路线时不应答（无证据）。
+    void setBuiltinDeviationEnabled(bool enabled) { builtinDeviation_ = enabled; }
+    bool builtinDeviationEnabled() const { return builtinDeviation_; }
+
     // ── 观测（转发状态机） ──────────────────────────────────────────────────
     p1::contracts::NavigationStatus status() const;
     bool paused() const;
@@ -105,6 +121,10 @@ public:
 
     // Mock 源高级配置入口（精度阈值、步长等）；External 模式下仍可预配置。
     MockLocationSource* mockSource() { return &mock_; }
+    // 内置偏离量源的路线折线配置入口：自备轨迹/外接定位源偏离路线的场景（含测试）
+    // 用它指定"当前路线"；折线重载 startSimulated 已自动配置同一折线，无需调用。
+    // 3 号真实规划器提供新路线几何后（第 4 次/方案 A 收敛），经同一入口换新折线。
+    RouteDeviationCalculator* deviationSource() { return &deviation_; }
 
 signals:
     // 全部为状态机/回放信号的原样转发（装配层零加工）。
@@ -125,6 +145,9 @@ private:
     GuidanceRoutePlanner* defaultPlanner_ = nullptr;
     QPointer<p1::contracts::LocationSource> externalSource_;
     LocationMode mode_ = LocationMode::Mock;
+    // 方案 B 过渡：内置偏离量计算（点到当前路线折线，见类头注释）。
+    RouteDeviationCalculator deviation_;
+    bool builtinDeviation_ = true;
 };
 
 } // namespace p1::navigation

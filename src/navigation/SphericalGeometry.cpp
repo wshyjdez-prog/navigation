@@ -2,6 +2,7 @@
 #include "navigation/SphericalGeometry.h"
 
 #include <boost/geometry.hpp>
+#include <boost/geometry/algorithms/azimuth.hpp>
 #include <boost/geometry/algorithms/distance.hpp>
 #include <boost/geometry/strategies/spherical/distance_haversine.hpp>
 
@@ -10,7 +11,6 @@
 namespace p1::navigation {
 
 namespace {
-constexpr double kDegToRad = M_PI / 180.0;
 constexpr double kRadToDeg = 180.0 / M_PI;
 // 与 1 号 roadmodel（DEC-20261126-1-road-model-01）同口径：IUGG 平均球半径。
 constexpr double kMeanEarthRadiusM = 6371008.8;
@@ -29,13 +29,13 @@ double haversineM(const p1::contracts::GeoCoordinate& a,
 
 double sphericalBearingDeg(const p1::contracts::GeoCoordinate& a,
                            const p1::contracts::GeoCoordinate& b) {
-    const double lat1 = a.latitudeDeg * kDegToRad;
-    const double lat2 = b.latitudeDeg * kDegToRad;
-    const double dLon = (b.longitudeDeg - a.longitudeDeg) * kDegToRad;
-    const double y = std::sin(dLon) * std::cos(lat2);
-    const double x = std::cos(lat1) * std::sin(lat2) -
-                     std::sin(lat1) * std::cos(lat2) * std::cos(dLon);
-    double deg = std::atan2(y, x) * kRadToDeg;
+    // Boost.Geometry azimuth 算法（开源口径统一，2026-12-03）：球面点对的初始
+    // 方位角，返回弧度；与既有 atan2 公式同值（现有 bearing 测试为数值回归）。
+    // 两点重合时方位角无定义，按 atan2(0,0)=0 的旧口径返回 0（正北）。
+    if (a.longitudeDeg == b.longitudeDeg && a.latitudeDeg == b.latitudeDeg) return 0.0;
+    const double rad = bg::azimuth(SphericalPoint{a.longitudeDeg, a.latitudeDeg},
+                                   SphericalPoint{b.longitudeDeg, b.latitudeDeg});
+    double deg = rad * kRadToDeg;
     if (deg < 0.0) deg += 360.0;
     return deg;
 }

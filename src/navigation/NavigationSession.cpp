@@ -53,6 +53,33 @@ NavigationSession::NavigationSession(QObject* parent)
             this, &NavigationSession::mapMatchRequested);
     connect(&mock_, &MockLocationSource::replayFinished,
             this, &NavigationSession::replayFinished);
+
+    // ── 内置偏离量源（方案 B 过渡，见头文件说明） ─────────────────────────────
+    // ① 自动应答：状态机发出 mapMatchRequested 时，若开启且已知当前路线折线，
+    //    用 RouteDeviationCalculator 算点到折线最近距离并回填 mapMatchReady
+    //    （只填 distanceToRouteM；alongRouteDistanceM 仍由外部匹配器/脚本提供，
+    //    引导推进语义不变）。无已知路线时不应答——状态机按"无证据"处理。
+    connect(&controller_, &p1::contracts::NavigationController::mapMatchRequested,
+            this, [this](const p1::contracts::MapMatchRequest& request) {
+        if (!builtinDeviation_ || !deviation_.hasRoute()) return;
+        const auto deviation = deviation_.deviationM(request.position);
+        if (!deviation.has_value()) return;
+        p1::contracts::MapMatchResult result;
+        result.requestId = request.requestId;
+        result.locationSeq = request.locationSeq;
+        result.distanceToRouteM = *deviation;
+        controller_.mapMatchReady(result);
+    });
+    // ② 路线更换：重算后的新路线（RouteUpdated）在默认桩路径下无几何（折线一次性
+    //    注入已消费，stub 结果只有 geometryRef 引用），旧折线不再是当前路线——
+    //    继续按旧折线算偏离属伪证据，故如实清空（无证据）。3 号真实规划器提供
+    //    几何后（第 4 次/方案 A 收敛点），在同样的位置换新折线。
+    connect(&controller_, &p1::contracts::NavigationController::navigationEventOccurred,
+            this, [this](const p1::contracts::NavigationEvent& event) {
+        if (event.kind == p1::contracts::NavigationEventKind::RouteUpdated) {
+            deviation_.clearRoute();
+        }
+    });
 }
 
 NavigationSession::~NavigationSession() = default;
@@ -82,6 +109,7 @@ std::uint64_t NavigationSession::startSimulated(const RoutePlanRequest& request,
     // 新开程即新路线：清除可能残留的旧折线（一次性注入的兜底——未消费的折线
     // 不得注入到新路线，2026-12-02 修复）。折线重载路径不经此处清折线。
     if (defaultPlanner_ != nullptr) defaultPlanner_->clearPolyline();
+    deviation_.clearRoute(); // 同口径：旧路线折线不再作为偏离量证据
     const std::uint64_t requestId = controller_.start(request);
     if (requestId == 0) return 0;
     mock_.start();
@@ -102,6 +130,9 @@ std::uint64_t NavigationSession::startSimulated(
     if (defaultPlanner_ == nullptr) return 0; // 已 usePlanner 换真实规划器
     if (bridge_.inFlightCount() != 0 || controller_.currentRequestId() != 0) return 0;
     defaultPlanner_->setPolyline(routePolyline);
+    // 方案 B：同一折线也是内置偏离量计算的"当前路线"（一折线双用途：引导注入
+    // + 偏离量证据；路线被重算替换后经 RouteUpdated 清空，见构造函数 ②）。
+    deviation_.setRoute(routePolyline);
     // ③ 内联开程（不走会清折线的 FixedTrack 重载）：装载轨迹 → start → 回放。
     if (!track->frames.empty()) {
         if (mockRunning(mock_)) return 0;
@@ -119,6 +150,7 @@ std::uint64_t NavigationSession::startSimulated(
 std::uint64_t NavigationSession::start(const RoutePlanRequest& request) {
     // 与 startSimulated(FixedTrack) 同口径：新开程 = 新路线，旧折线不得注入。
     if (defaultPlanner_ != nullptr) defaultPlanner_->clearPolyline();
+    deviation_.clearRoute();
     return controller_.start(request);
 }
 
@@ -145,6 +177,7 @@ bool NavigationSession::resume() {
 void NavigationSession::stop() {
     mock_.stop();
     controller_.stop();
+    deviation_.clearRoute(); // 导航结束：路线不再有效，偏离量证据随路线失效
 }
 
 bool NavigationSession::setSpeed(double factor) {
