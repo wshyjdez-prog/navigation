@@ -785,3 +785,14 @@ Windows Qt 6.12 Release 预检中 A 相对 B 的中位耗时低约 3.0%，P95 �
   - 修复：快照 `guidance` 改放"下一条未执行"指令（`guidanceIndex_+1`，末端取到达），`distanceToManeuverM` 动态换算为"动作点沿程位置 − 已走距离"（新增 `alongRouteDistanceM_` 成员，`applyRoute`/`abortToIdle`/`start` 重置）；到达时展示"到达目的地"。`guidanceUpdated` 事件流语义不变。对应测试（state-machine 两处、guidance 一处）按新语义更新。
 - 验证：VM 构建 0 错误 0 警告；全量 CTest **30/30**（259.26s）；`navigation-state` 32/32、`navigation-guidance` 15/15、`navigation-session` 14/14（含 L 形偏航到达）。
 - 记录：本节；project.md 进度表 12-03；navigation-state-machine.md 边界同步。
+
+### DEC-20261203-4-guidance-signal-01：guidanceUpdated 信号与快照一致——发下一条提示 + 相对距离
+
+- 负责人/日期：4 / 2026-12-03。来源：用户核对发现——快照已放"下一条未执行"，但 `guidanceUpdated` 信号仍是旧做法（走过路口才发、发刚走过的那条、距离从起点算），导致 1 号语音桥接播晚且距离错、5 号界面与语音提示不一致。
+- 问题：`NavigationStateMachine::advanceGuidanceAndProgress` 的 `guidanceIndex_` 语义为"已越过动作点数"，推进条件是"沿程越过**下一条**动作点才前进"（拐弯前一直显示上一动作、拐完才显示本次动作）；`emit guidanceUpdated(instructions_[guidanceIndex_])` 发的是刚走过的那条、`distanceToManeuverM` 仍为从起点算的绝对沿程位置。`VoiceNavigationBridge::onGuidance` 据此补距离 → 拐弯时播成"287米左转"（播晚、距离错）。
+- 修复：
+  1. `guidanceIndex_` 语义改为"下一个要执行的动作点"；推进条件改为"沿程达到**当前**动作点即前进"（`instructions_[guidanceIndex_].distanceToManeuverM`）。
+  2. `guidanceUpdated` 信号在切换时发"下一条提示 + 相对距离（绝对沿程位置 − 已走距离）"，与快照 `guidance` 完全一致。
+- 提前播报时机：离路口 200 m/50 m 各播一次属后续与 1 号对齐事项（本轮最小改动只保证信号/快照一致、距离相对、拐点前发转向），未在本轮实现，待 1 号商定由状态机按距离阈值再发还是语音侧按快照判断。
+- 验证：VM 构建 0 错误 0 警告；全量 CTest **30/30**（136.95s）；`navigation-state` 32/32、`navigation-guidance` 15/15（含重写 `sessionPolylineDrivesGuidance`：拐点前发右转+正距离、走过拐点发到达、快照与信号一致）、`navigation-session` 14/14。
+- 记录：本节；project.md 进度表 2026-12-03 追加本条。
