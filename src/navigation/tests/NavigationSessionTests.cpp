@@ -446,6 +446,71 @@ private slots:
         session.stop();
     }
 
+    // 方案 B 再修 ③（2026-12-03）：拐弯路线（L 形）偏航重算后，剩余距离必须按
+    // 真实折线弧长算（不再按 stub 起终点直线距离），避免提前判到达。路线先东约
+    // 290 m、再北约 330 m；轨迹沿第一段东行，中途偏北 ~28 m 触发偏航重算，回线
+    // 后拐北沿第二段行驶到终点——验证重算后 totalDistanceM ≈ 折线弧长且能正常
+    // 到达（不会在离终点还有几百米处提前 arrived）。
+    void builtinRerouteOnLShapedRouteReachesArrival() {
+        NavigationSession session;
+        Rig rig;
+        rig.attach(session);
+        session.mockSource()->setStepIntervalMs(50);
+
+        // L 形折线（39.9°N）：P0(39.9000,116.4000) → 东 0.0034°(约 290 m)
+        // → P1(39.9000,116.4034) → 北 0.0030°(约 333 m) → P2(39.9030,116.4034)。
+        const std::vector<GeoCoordinate> route = {
+            GeoCoordinate{CoordinateSystem::WGS84, 39.9000, 116.4000, {}},
+            GeoCoordinate{CoordinateSystem::WGS84, 39.9000, 116.4034, {}},
+            GeoCoordinate{CoordinateSystem::WGS84, 39.9030, 116.4034, {}}};
+
+        // 轨迹：0-3 沿第一段东行（38.5 m/帧），4-7 偏北 ~28 m（0.00025°）触发
+        // 偏航，8+ 回线继续东行、拐北沿第二段到终点。帧数足够覆盖到终点。
+        // 末帧纬度 ≈ 39.9030（终点），沿程推进到剩余 ≤ 25 m 判到达。
+        std::vector<GeoCoordinate> trackCoords;
+        for (int i = 0; i <= 8; ++i) trackCoords.push_back(
+            GeoCoordinate{CoordinateSystem::WGS84, 39.9000, 116.4000 + 0.000425 * i, {}});
+        // 偏航段（帧 4-6 偏北 28 m）与回线后（帧 7-8 回到东段并接近拐角）
+        for (int i = 4; i <= 6; ++i) trackCoords[i].latitudeDeg = 39.90025;
+        trackCoords[7] = GeoCoordinate{CoordinateSystem::WGS84, 39.9000, 116.4030, {}};
+        trackCoords[8] = GeoCoordinate{CoordinateSystem::WGS84, 39.9000, 116.4034, {}};
+        // 拐北段（帧 9-18 每帧 ~33 m 向北）
+        for (int i = 1; i <= 10; ++i) trackCoords.push_back(
+            GeoCoordinate{CoordinateSystem::WGS84, 39.9000 + 0.0003 * i, 116.4034, {}});
+
+        FixedTrack track;
+        track.sourceName = QStringLiteral("lshape-deviation-track");
+        track.dataVersion = QStringLiteral("v1");
+        for (std::size_t i = 0; i < trackCoords.size(); ++i) {
+            PositionSample s;
+            s.coordinate = trackCoords[i];
+            s.timestampMs = 1767225600000LL + static_cast<qint64>(i) * 2000; // 2s 间隔
+            s.horizontalAccuracyM = 5.0;
+            s.source = SourceKind::Mock;
+            s.seq = static_cast<std::uint64_t>(i);
+            s.dataVersion = QStringLiteral("v1");
+            track.frames.push_back(std::move(s));
+        }
+
+        QVERIFY(session.startSimulated(makeRequestAlong(39.9030, 116.4034), route, track) != 0);
+        QVERIFY(waitFor([&] { return session.status() == NavigationStatus::Navigating; }));
+
+        // 到达：重算后 totalDistanceM 按折线弧长（约 620 m）算，而非 stub 直线
+        // 距离（偏航点到终点的直线 ≈ 430 m），因此不会提前判到达。
+        QVERIFY(waitFor([&] { return session.status() == NavigationStatus::Arrived; }, 20000));
+        QCOMPARE(rig.eventCount(NavigationEventKind::OffRouteDetected), 1);
+        QCOMPARE(rig.eventCount(NavigationEventKind::RerouteRequested), 1);
+        QCOMPARE(rig.eventCount(NavigationEventKind::Arrived), 1);
+        QCOMPARE(rig.errors.size(), 0);
+        // 重算采纳后路线总长按折线剩余弧长算（回连 28m + 剩余东段 ~72m + 北段
+        // ~333m ≈ 430m），明显大于 stub 起终点直线距离（偏航点→终点 ≈ 314m）。
+        // 若仍是直线距离，remaining 会过早 ≤25m 而提前判到达。
+        const auto snap = session.snapshot();
+        QVERIFY(snap.route.has_value());
+        QVERIFY(snap.route->totalDistanceM > 400.0); // > 直线 314m，证明按弧长算
+        session.stop();
+    }
+
     // 方案 B：内置偏离量/沿程源可关闭（外接 3 号真实匹配器/脚本匹配器时，避免
     // 同一匹配请求被双重应答）。关闭后即使有路线折线 + 偏出 >15 m 的轨迹，也无
     // 偏航事件（无证据）。

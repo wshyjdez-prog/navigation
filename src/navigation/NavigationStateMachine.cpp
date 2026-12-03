@@ -107,10 +107,24 @@ p1::contracts::NavigationSnapshot NavigationStateMachine::snapshot() const {
     s.currentPosition = position_;
     s.remainingDistanceM = remainingDistanceM_;
     s.remainingDurationSec = remainingDurationSec_;
+    // 引导：放"下一条尚未执行"的指令（契约第 113 行 distanceToManeuverM 为
+    // "从当前位置到动作点的沿路线距离"，2026-12-03 再修）。内部 instructions_
+    // 的 distanceToManeuverM 存的是"从路线起点的绝对沿程位置"（供推进判定），
+    // 对外快照须动态换算为相对剩余距离：绝对位置 − 已走距离。已走到全部机动点
+    // （含到达）后，展示最后一条（到达）。Idle/Planning 无路线时不放。
     if (!instructions_.empty() && status_ != NavigationStatus::Idle &&
         status_ != NavigationStatus::Planning) {
-        s.guidance = instructions_[guidanceIndex_];
-        s.guidanceIndex = static_cast<std::uint32_t>(guidanceIndex_);
+        const std::size_t next = (guidanceIndex_ + 1 < instructions_.size())
+                                     ? guidanceIndex_ + 1
+                                     : (instructions_.size() - 1); // 末端：到达
+        s.guidance = instructions_[next];
+        // 动态换算为相对距离（>= 0）。到达（末条）时已走距离约等于全长，趋近 0。
+        if (alongRouteDistanceM_.has_value()) {
+            const double absolute = instructions_[next].distanceToManeuverM;
+            s.guidance->distanceToManeuverM =
+                std::max(0.0, absolute - *alongRouteDistanceM_);
+        }
+        s.guidanceIndex = static_cast<std::uint32_t>(next);
     }
     s.dataVersion = dataVersion_;
     if (route_) {
@@ -146,6 +160,7 @@ std::uint64_t NavigationStateMachine::start(const RoutePlanRequest& request) {
     route_.reset();
     instructions_.clear();
     guidanceIndex_ = 0;
+    alongRouteDistanceM_.reset();
     remainingDistanceM_.reset();
     remainingDurationSec_.reset();
     lastRerouteSampleMs_.reset();
@@ -199,6 +214,7 @@ void NavigationStateMachine::stop() {
     route_.reset();
     instructions_.clear();
     guidanceIndex_ = 0;
+    alongRouteDistanceM_.reset();
     remainingDistanceM_.reset();
     remainingDurationSec_.reset();
     lostTimer_.stop();
@@ -540,6 +556,8 @@ std::uint64_t NavigationStateMachine::issueReroutePlan(const p1::contracts::GeoC
 
 void NavigationStateMachine::advanceGuidanceAndProgress(double alongRouteM, std::uint64_t locationSeq) {
     if (!route_.has_value()) return;
+    // 记录已走沿程距离（快照引导相对距离换算用，2026-12-03 再修）。
+    alongRouteDistanceM_ = alongRouteM;
     // 引导推进：沿路线行驶距离越过下一条指令的动作点时切换当前指令。
     bool changed = false;
     while (guidanceIndex_ + 1 < instructions_.size() &&
@@ -611,6 +629,7 @@ void NavigationStateMachine::applyRoute(const RoutePlanRef& route,
     route_ = route;
     instructions_ = ins;
     guidanceIndex_ = 0;
+    alongRouteDistanceM_.reset(); // 新路线：已走沿程归零（快照引导相对距离基准换新）
     remainingDistanceM_ = route.totalDistanceM;
     remainingDurationSec_ = route.totalDurationSec;
     emitEvent(kind, reason, route.requestId);
@@ -627,6 +646,7 @@ void NavigationStateMachine::abortToIdle(NavigationErrorCode code, const QString
     route_.reset();
     instructions_.clear();
     guidanceIndex_ = 0;
+    alongRouteDistanceM_.reset();
     remainingDistanceM_.reset();
     remainingDurationSec_.reset();
     lostTimer_.stop();
