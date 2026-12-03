@@ -180,10 +180,10 @@ private slots:
         const auto snap = rig_->controller.snapshot();
         QVERIFY(snap.route.has_value());
         QCOMPARE(snap.remainingDistanceM.value(), 200.0);
-        // 快照引导放下一条未执行（2026-12-03 再修）：{0.0, 200.0} 两条，当前
-        // guidanceIndex 内部=0（出发），下一条=到达（index 1）。
-        QCOMPARE(snap.guidanceIndex.value(), 1U);
-        QCOMPARE(snap.guidance->index, 1U);
+        // 快照引导 = 下一个要执行的动作点（2026-12-03 再修）：{0.0, 200.0}，刚
+        // applyRoute 后 guidanceIndex 仍指 Depart（index 0，出发）。
+        QCOMPARE(snap.guidanceIndex.value(), 0U);
+        QCOMPARE(snap.guidance->index, 0U);
     }
 
     void emptyRouteAbortsToIdle() {
@@ -267,10 +267,10 @@ private slots:
         const auto id = rig_->controller.start(makeRequest());
         rig_->controller.routeResultReady(makeResult(id, 200.0, {0.0, 50.0, 100.0}));
         feedSample(rig_.get(), 1000, 0, /*dev=*/2.0, /*along=*/60.0);
-        // 快照引导放下一条未执行（2026-12-03 再修）：{0.0,50.0,100.0} 三条，along=60
-        // 已越过 50m 动作点（内部 guidanceIndex=1），下一条=index 2。
-        QCOMPARE(rig_->controller.snapshot().guidanceIndex.value(), 2U); // 下一条动作点
-        QCOMPARE(rig_->guidanceUpdates, 2);
+        // 快照/信号引导 = 下一个要执行的动作点（2026-12-03 再修）：{0.0,50.0,100.0}
+        // 三条，along=60 越过 0m（Depart）与 50m 两个动作点 → 当前动作点 = index 2（100m）。
+        QCOMPARE(rig_->controller.snapshot().guidanceIndex.value(), 2U); // 当前动作点
+        QCOMPARE(rig_->guidanceUpdates, 2); // applyRoute 发 Depart 1 次 + 推进切换 1 次
         QCOMPARE(rig_->eventCount(NavigationEventKind::GuidanceUpdated), 1);
         const auto snap = rig_->controller.snapshot();
         QCOMPARE(snap.remainingDistanceM.value(), 140.0);

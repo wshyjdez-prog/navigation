@@ -108,23 +108,20 @@ p1::contracts::NavigationSnapshot NavigationStateMachine::snapshot() const {
     s.remainingDistanceM = remainingDistanceM_;
     s.remainingDurationSec = remainingDurationSec_;
     // 引导：放"下一条尚未执行"的指令（契约第 113 行 distanceToManeuverM 为
-    // "从当前位置到动作点的沿路线距离"，2026-12-03 再修）。内部 instructions_
-    // 的 distanceToManeuverM 存的是"从路线起点的绝对沿程位置"（供推进判定），
-    // 对外快照须动态换算为相对剩余距离：绝对位置 − 已走距离。已走到全部机动点
-    // （含到达）后，展示最后一条（到达）。Idle/Planning 无路线时不放。
+    // "从当前位置到动作点的沿路线距离"，2026-12-03 再修）。guidanceIndex_ 指向
+    // "下一个要执行的动作点"（越过当前动作点即前进，见 advanceGuidanceAndProgress）；
+    // instructions_ 的 distanceToManeuverM 存"从路线起点的绝对沿程位置"（推进判定用），
+    // 对外须动态换算为相对剩余距离：绝对位置 − 已走距离。Idle/Planning 无路线时不放。
     if (!instructions_.empty() && status_ != NavigationStatus::Idle &&
         status_ != NavigationStatus::Planning) {
-        const std::size_t next = (guidanceIndex_ + 1 < instructions_.size())
-                                     ? guidanceIndex_ + 1
-                                     : (instructions_.size() - 1); // 末端：到达
-        s.guidance = instructions_[next];
-        // 动态换算为相对距离（>= 0）。到达（末条）时已走距离约等于全长，趋近 0。
+        const std::size_t idx = std::min(guidanceIndex_, instructions_.size() - 1);
+        s.guidance = instructions_[idx];
         if (alongRouteDistanceM_.has_value()) {
-            const double absolute = instructions_[next].distanceToManeuverM;
+            const double absolute = instructions_[idx].distanceToManeuverM;
             s.guidance->distanceToManeuverM =
                 std::max(0.0, absolute - *alongRouteDistanceM_);
         }
-        s.guidanceIndex = static_cast<std::uint32_t>(next);
+        s.guidanceIndex = static_cast<std::uint32_t>(idx);
     }
     s.dataVersion = dataVersion_;
     if (route_) {
@@ -556,17 +553,25 @@ std::uint64_t NavigationStateMachine::issueReroutePlan(const p1::contracts::GeoC
 
 void NavigationStateMachine::advanceGuidanceAndProgress(double alongRouteM, std::uint64_t locationSeq) {
     if (!route_.has_value()) return;
-    // 记录已走沿程距离（快照引导相对距离换算用，2026-12-03 再修）。
+    // 记录已走沿程距离（快照/信号引导相对距离换算用，2026-12-03 再修）。
     alongRouteDistanceM_ = alongRouteM;
-    // 引导推进：沿路线行驶距离越过下一条指令的动作点时切换当前指令。
+    // 引导推进（2026-12-03 再修）：guidanceIndex_ 指向"下一个要执行的动作点"。
+    // 沿程达到当前动作点的沿程位置即前进到下一条（而非"越过下一条才切"——后者
+    // 使拐弯前一直显示上一动作、拐完才显示本次动作，播报既晚又错）。末条（到达）
+    // 之后不再前进。
     bool changed = false;
     while (guidanceIndex_ + 1 < instructions_.size() &&
-           alongRouteM >= instructions_[guidanceIndex_ + 1].distanceToManeuverM) {
+           alongRouteM >= instructions_[guidanceIndex_].distanceToManeuverM) {
         ++guidanceIndex_;
         changed = true;
     }
     if (changed) {
-        emit guidanceUpdated(instructions_[guidanceIndex_]);
+        // 发"下一条提示，带相对距离"，与快照 guidance 一致（此前发的是刚走过的
+        // 那条、距离仍为从起点算，语音会播成"287米左转"且播晚，2026-12-03 再修）。
+        GuidanceInstruction next = instructions_[guidanceIndex_];
+        next.distanceToManeuverM =
+            std::max(0.0, next.distanceToManeuverM - alongRouteM);
+        emit guidanceUpdated(next);
         emitEvent(NavigationEventKind::GuidanceUpdated, QStringLiteral("ok"));
     }
     // 剩余距离/时长：由 3 号给出的 alongRouteDistanceM 推算（契约第 ⑦ 节：不二次换算坐标）。
