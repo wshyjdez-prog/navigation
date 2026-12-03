@@ -22,6 +22,7 @@
 | `DEC-20261101-4-planner-bridge-interface-01` | 规划计算对接接口 / 4（AGENTS 第 3 节跨组接口选择） | 已确认（方案 B） | 不适用（接口选择，非算法试验） | 方案 B：沿用 `include/contracts/NavigationController.h` 既有 `RoutePlanner`/`MapMatcher` 抽象接口为对接缝，4 号交付 `AsyncPlannerBridge` + `StubRoutePlanner`；3 号真实 A*/HMM 实现该接口即插即换 | project.md 第二次作业 4 号行；ai_log 对话 13 |
 | `DEC-20261101-4-async-model-01` | 规划对接异步执行模型 / 4 | 本次忽略（单方案，未做 2–3 种试验对比） | QThread+Worker / QtConcurrent / 忽略 三选项展示 | QThread+Worker（`AsyncPlannerBridge` 内部 QThread，functor 队列投递 + QueuedConnection 回流）；契约注释 ① 预设该模式 | project.md 第二次作业 4 号行；ai_log 对话 13；Navit：NAVIT-20261101-4-planner-bridge-01 |
 | `DEC-20261126-4-state-machine-01` | 导航状态机与第 3 次补定阈值 / 4 | 已确认（转换表照编码；阈值三选一） | 到达 10/25/50 m、丢失 10/30/60 s、回归：仅重算 vs 对称判定 | 五态状态机照契约第⑤节实现；补定到达 25 m、定位丢失 30 s 中止、精度 >50 m 不参与判定、回归对称判定（≤15 m 持续 ≥3 s）；偏航/重算沿用候选 2 | project.md 第 3 次作业 4 号行；ai_log 对话 29 |
+| `DEC-20261202-4-route-bench-01` | 开源路由算法性能基准（Boost 同图对比）/ 4 | 已完成（11-23 完成未推送，12-02 入库补录） | 不适用（基准测量，非算法选型——5 算法全部保留为对比对象） | `p1_algorithms_route_bench`：3 号 findRoute 端到端 vs Boost Dijkstra(早停)/A*(h=0)/A*(欧氏)/Bellman-Ford，确定性合成网格，最短距离交叉验证 | project.md 进度表 4 号行；ai_log 对话 47；docs/benchmarks/route-algorithm-bench/ |
 | `DEC-20261101-5-renderer-01` | LinuxRenderer 渲染路径 / 5 | 本次取消界面比较 | 已撤回 A+B 试验入口 | 正式页面固定使用 A 缓存底图；B 仅保留为开发期正确性对照 | project.md 2026-11-01 记录；ai_log 对话 13；NAVIT-20261101-5-renderer-01 |
 | 暂无（其他） | — | 尚未开展 | — | — | — |
 | `DEC-20261111-1-area-labels-01` | 地图面名称标注（分级瓦片）/ 1 | 已完成（Navit 渲染对标受阻待补） | A 瓦片内烘焙（严格避让）、B 帧级屏幕叠加（贪心避让） | A 瓦片内烘焙；B 已清理 | project.md 2026-11-11 面名称记录；ai_log 对话 19；NAVIT-20261111-1-area-labels-01 |
@@ -1088,6 +1089,7 @@ Windows Qt 6.12 Release 预检中 A 相对 B 的中位耗时低约 3.0%，P95 �
   3. 精度过低阈值 **50 米**：水平精度 > 50 m 的样本只更新位置，不参与偏航/到达判定。
   4. 回归判定（契约 OffRoute 行"回归判定由第 3 次实现"）：**对称候选 2**——偏离 ≤ 15 m 持续 ≥ 3 s（≥3 帧）视为回归，回 Navigating 不发重算；事件无专用枚举，映射 `RouteUpdated` + reason="定位回归路线（未重算）"。候选"仅重算结果可回归"（入选备选：保守但偏航抖动时要求无谓重算）被否。
   5. 暂停语义：paused=true 时不推进引导/偏航/回归计时（冻结），仅更新位置（契约 Navigating 行）。
+- 阈值确认原文（2026-12-02 补录，组员 4 指示）：**"1确认"**——对上述五项阈值默认值的整体确认。
 - 已知缺口（如实记录）：GeoClue2 真实取位路径（Active+位置样本）在无 GPS 的 CI/VM 不可达，仅验证 Unavailable/PermissionDenied 失败路径，真实定位属第 4 次真机联调；语音桥接（1 号 VoiceNavigationBridge）尚未接入本状态机实测，接入口径见 `docs/voice-adapter.md`。
 - 验证：虚拟机全新构建 0 错误、根 CTest 全绿（含新增 navigation-state 30 例、navigation-state-demo、navigation-geoclue2）；结果与复现命令见 ai_log 对话 29。
 ### DEC-20261128-5-geodesic-strategy-01：模拟导航地理计算改用开源 Boost.Geometry
@@ -1101,3 +1103,85 @@ Windows Qt 6.12 Release 预检中 A 相对 B 的中位耗时低约 3.0%，P95 �
 - 验证状态：已基于队友最新 `main/3d2b513` 适配；仍需统一 Ubuntu / Boost 1.83 环境编译、运行导航模拟测试和桌面演示。Andoyer/Thomas 的速度对比与 Navit 渲染对比未测。
 - 关联：`docs/open-source-usage.md`、`docs/reports/member-5-assignment-2-3-report.md`、AI 日志 32。
 
+
+### DEC-20261202-4-guidance-01：转向引导生成的开源算法落点（Boost.Geometry + 自写分类）
+
+- 负责人/日期：4 / 2026-12-02，第 3 次作业（任务书"开源算法适用性"项）。
+- 背景：逐模块梳理开源算法适用性：路网建模（1 号，Boost.Graph CSR + Boost.Geometry R*-tree，`DEC-20261126-1-*`）与地图匹配（3 号，FMM）已有开源落点；4 号范围内唯一未落地的是模拟导航的转向引导生成（此前为"出发/到达"占位 stub）。组员 4 选择"仅本次忽略多方案对比 + 方案 B"（AGENTS §7.1"忽略"记法）。
+- 候选与选择：
+  1. A 自写全部分类（含 haversine 与球面方位角公式）——无外部依赖，但重复造几何原语，且与 1 号 roadmodel 的距离口径易漂移；
+  2. B Boost.Geometry 原语 + 自写分类（**入选**）——与 1 号 roadmodel 同库同口径（haversine R=6371008.8，IUGG），BSL-1.0 仅头文件引用未改源码；
+  3. C OSRM guidance 移植——BSD-2-Clause 许可可复制，但 guidance 模块与路网属性（车道/路名/环岛）深度耦合，无 tag 输入时移植收益低；
+  4. D Valhalla guidance 移植——MIT 许可可复制，同样依赖 turn-lanes 等路网建模，移植重。
+  A/B 仅差几何原语两函数，对比增益低；C/D 与路网模型耦合，当前折线输入下不适用。GPL-2 Navit 不复制代码，仅参考分档思路；分档阈值口径参考 OSRM/Valhalla 公开实现（未复制代码）。
+- 实现：`src/navigation/GuidanceGenerator.{h,cpp}`（纯函数：相邻段方位角变化 Δ 分档映射契约 `GuidanceKind`——<10° 直行不提示 / 10–20° 继续直行 / 20–45° 微转 / 45–120° 转向 / 120–160° 急转 / ≥160° 掉头，阈值结构可注入；段长 Boost.Geometry haversine；短段并段守卫；非法输入拒绝）；`src/navigation/GuidanceRoutePlanner.{h,cpp}`（`RoutePlanner` 装饰器，QMutex 保护折线，规划结果回流时注入真实引导替换 stub 占位，可包装任意规划器含未来 3 号真实规划器）；`NavigationSession::startSimulated(request, 折线)` 重载（一条 WGS84 折线同时驱动回放轨迹与真实引导全链路，默认规划器 `GuidanceRoutePlanner(new StubRoutePlanner())`）。
+- 实现确认原文（2026-12-02 补录）：组员 4 于候选组给出后回复 **"忽略+做 B"**（仅本次忽略多方案对比 + 方案 B）。
+- 修订（2026-12-02，第三方核对修复轮，详见 ai_log 对话 46）：①短段守卫由"跳过顶点"改为**真并段**——短段连接的连续顶点归为一簇，入/出方位取簇边界长段方位，机动点距离取簇入口累计弧长（原实现遇路口米级短段会把整个转向一起丢掉，真实路网常见，属漏报缺陷）；②引导折线改**一次性注入**（首次 routeReady 消费即失效，偏航重算/新开程不再按旧折线注入）；③`usePlanner` 改替换语义（桥断言崩溃修复）；④haversine/方位角收敛至 `SphericalGeometry` 统一入口（RouteTrackBuilder 同源）。
+- 验证：虚拟机统一构建 0 错误、4 号零警告（3 条既有警告为 2 号/5 号模块）；全量 CTest **29/29**（新增 `navigation-guidance` 11 例 477 ms，原 28 项无回归）；沿程距离以手算值交叉验证 haversine。
+- 已知边界（如实）：环岛与靠左/靠右车道提示需路网属性输入，折线输入不适用；路线折线由 1 号集成时喂入（`startSimulated` 重载已备接口）；偏离量归 3 号给出（契约第 6.1/第 8 节），4 号不自算。
+
+### DEC-20261202-4-x06-01：X06（G6 导航引擎组）第 3 次作业方案——方案 B 本组实现
+
+- 负责人/日期：4 / 2026-12-02，第 3 次作业（X06 跨组联调点），补录（该项在组员 4 的补丁指示中、前轮合入时遗漏）。
+- 背景：任务书分工表第 3 次给 4 号排了"G6 预联调"；G6 至今未提供任何接口信息，此前亦无 X06 方案选择记录。按 AGENTS §3（2026-11-27 组长新增"用户没有提供跨组接口信息，强制使用开源算法"）与第 3 次交付进度，需补记当次口径。
+- 决策：**G6 未提供接口，第 3 次采用方案 B（本组实现）**——导航状态机、偏航去抖/重算、模拟回放、GeoClue2 适配、转向引导生成均由本组自研（开源组件按各自 DEC：Boost.Geometry、GeoClue2 等）；**第 4 次与 G6 真实联调并产出联调报告**（任务书硬性要求，开源代替不免除；报告记录双方版本、环境、样例、预期/实际、缺陷与复测结论）。
+- 确认原文（组员 4，2026-12-02 指示补录）："X06 第三次的'方案 B'在 `decision_log` 和 project.md 的 X06 行里都没有记录。这两项原来在我上次给的补丁里，你没有用那个补丁，所以都没进 main。"
+- 记录：ai_log 对话 46；project.md 分工表 X06 行同步。
+
+### DEC-20261202-4-route-bench-01：开源路由算法性能基准（Boost 同图对比，第二次作业遗留补录入库）
+
+- 负责人/日期：4 / 首次完成 2026-11-23，入库补录 2026-12-02（分支 `codex/member-4/assignment2-bench` 当时完成但未推送，第三方核对发现代码与结论均不在仓库，PR #26 补齐）。
+- 背景：第二次作业要求算法性能对比。本基准不比较选型（5 种算法全部保留为对比对象），而是量化"同一功能的开源最短路径算法"在相同图上的耗时差异，并给 3 号 `findRoute` 端到端开销定位（校验/转换 vs 纯搜索）。
+- 实现：`src/algorithms/benchmark/RouteAlgorithmBench.cpp`（339 行，目标 `p1_algorithms_route_bench`，随 `P1_ALGORITHMS_BUILD_ASTAR` 开关构建）。算法全部来自 Boost.Graph（本程序不自实现路由）；图为确定性合成网格（std::mt19937 固定种子，边 cost=length 使欧氏启发可采纳）；三种规模 1024/4900/19600 节点 × 10 对随机起终点；所有算法最短距离交叉验证，不一致退出码 2。
+- 实测（2026-12-02，统一 VM，Debug 构建，`docs/benchmarks/route-algorithm-bench/run-20261202.json`）：搜索阶段 A*(欧氏) ≈ A*(h=0) ≈ Dijkstra(早停) 同量级；Bellman-Ford 慢 1–2 个数量级（19600 节点超时保护仅 1 次）；3 号 findRoute 端到端平均约为纯搜索 4–5 倍（1024 节点 15.4 ms vs ~4 ms）——开销主要在图校验+坐标转换。
+- 限制（如实）：Debug 构建（Release 未测）；合成网格路网非真实 OSM；10 次/规模样本分位数稳定性有限。
+- 记录：ai_log 对话 47；project.md 进度表 4 号行引用。
+
+### DEC-20261203-4-plan-b-deviation-01：偏航偏离量来源——先按方案 B 实现（过渡）
+
+- 负责人/日期：4 / 2026-12-03，第 3 次作业（偏航重算 15% 真实触发收口）。
+- 背景：偏航判定需要"当前位置到既定路线的距离"。3 号 MapMatcher 的 `distanceToRouteM` 明确保持空（FMM 的 error 是到道路距离，不能冒充到既定路线的偏离，`FMM_INTEGRATION.md`），且 FMM 单次约 47 s（`NAVIT-20261127-1-track-matching-01`）不适合逐帧调用——真实流程偏航无输入，只有演示脚本注入偏离值时才触发。`docs/navigation-session-integration.md` 第 4 节此前给出两方案：A 3 号提供快速"点到路线距离"接口（符合"偏离量计算归 3 号"的既有边界）；B 4 号用 Boost.Geometry 自算（过渡）。
+- 决策确认原文（2026-12-03，组员 4 指示）：**"采用方案B。以及把1、2、6也同步完善"**；DEC 补录口径（同日指示）：**"dec补录就写先按方案B实现"**。
+- 方案 B 语义（过渡性质，如实记录）：
+  1. `src/navigation/RouteDeviationCalculator.{h,cpp}`（新增）：点到当前路线折线最近距离，Boost.Geometry cross_track（R=6371008.8，与 1 号 roadmodel、SphericalGeometry 同口径）；
+  2. `NavigationSession` 内置偏离量源自动应答 `mapMatchRequested`（只填 `distanceToRouteM`，其余匹配语义不动）；折线重载的折线一折线双用途（引导注入 + 偏离证据）；重算 `RouteUpdated` 后新路线无几何时如实清空（无证据，防旧折线伪偏离与重算循环）；外接 3 号真实匹配器时 `setBuiltinDeviationEnabled(false)` 让位；
+  3. OffRouteDetector/状态机判定逻辑零改动（15 m/3 s 阈值、去重不动——偏离量本就从外部输入）。
+- 边界变更与 3 号确认（如实）：B 将"算偏离量"从 3 号边界过渡挪至 4 号侧，**3 号确认原文尚未取得**；最终归属仍为 3 号方案 A 接口，将来提供后经 `NavigationSession::deviationSource()` 同一入口换新折线，内置源关闭即回 A。拿到 3 号确认后更新本条。
+- 同批开源口径收尾（同指示"把1、2、6也同步完善"）：`sphericalBearingDeg` 手写 atan2 换 Boost.Geometry azimuth；`GeoProjector` 第 2 次自写等距圆柱投影换 1 号 roadmodel 同款 srs proj4 tmerc（WGS84 椭球，新增 `inverse()`，往返实测 ~1.5e-9 m，远小于 3 号 locateNode 1e-6 m 容差）。
+- 验证：VM 全新构建（Debug，真实规划器开关开）0 错误 0 警告；全量 CTest **30/30**（新增 `navigation-route-deviation` 7 例 0.04s；`navigation-session` 增 2 例——无任何脚本匹配器时偏航触发+自动重算+回归不误触发、内置源可关闭）。
+- 状态：已合入 main（PR #28，`18a0e0f`）；3 号边界确认待补。
+
+### DEC-20261203-4-plan-b-deviation-02：方案 B 二次修复——补沿程距离 + 重算几何连续性
+
+- 负责人/日期：4 / 2026-12-03，第 3 次作业（偏航重算 15% 与状态机/到达 20% 收口）。来源：用户提供两处新问题核对，逐项在源码核实属实后修复。
+- 背景（两处缺陷，同属方案 B 首版的遗漏）：
+  1. **到不了"到达"、剩余距离与转向提示不更新**：状态机推进转向提示、算剩余距离、判到达都依赖 `MapMatchResult::alongRouteDistanceM`，但内置源首版只填 `distanceToRouteM`（横向偏离），3 号也保持空 → 真实流程（`startSimulated(请求,路线)` 无脚本）回放到终点仍是 Navigating、剩余距离恒定、转向恒"出发"、Arrived 0 次。
+  2. **每趟导航只能检测一次偏航**：重算采纳后（`RouteUpdated`）内置偏离量一律 `clearRoute()`，而 `StubRoutePlanner` 重算返回的新路线无几何 → 之后再偏离也检不出。
+- 修复（提交经 PR #31 合入 main，`1dc91b3`/`f95f614`）：
+  1. `RouteDeviationCalculator` 新增点到折线投影 `projectOntoPolyline`（横向偏离 + 沿程弧长 + 垂足 + 段下标；aviation formulary 沿程与 cross_track 正交分解自洽，slerp 垂足，线前/线后钳制端点）；`rerouteConnectBackPolyline` 重算回连折线合成（偏航点→投影垂足→原路线剩余）。
+  2. `NavigationSession`：内置源自动应答同时填 `distanceToRouteM` 与 `alongRouteDistanceM`；`RouteUpdated`（重算）时按回连折线合成接入证据（偏航可再次触发），合成失败/无基准才如实清空；新增 3 参 `startSimulated(请求, 折线, 自备轨迹)`。
+  3. `GuidanceRoutePlanner`：注入生效时 `totalDistanceM` 按折线累计弧长重算、`totalDurationSec` 同比例折算（与 `instructions.distanceToManeuverM` 及会话沿程同基准，消除弧长 vs 直线距离混用）。
+- 验证：VM 构建 0 错误 0 警告；全量 CTest **30/30**（204.69s）；新增 `builtinSimulatedJourneyToArrival`（无脚本到 Arrived）与 `builtinDeviationTriggersTwice`（两次偏航）均通过。
+- 边界：判定逻辑（15m/3s 阈值、去重）零改动；最终归属仍为 3 号方案 A 接口（见 DEC-20261203-4-plan-b-deviation-01，3 号确认待补）。
+- 记录：本节；project.md 进度表 12-03；navigation-state-machine.md 边界同步。
+
+### DEC-20261203-4-plan-b-deviation-03：方案 B 再修——重算剩余距离按折线弧长 + 快照引导放下一条
+
+- 负责人/日期：4 / 2026-12-03。来源：用户提供三处新问题核对（重算剩余距离偏小提前到达、转向提示显示已走过路口且距离不实时、记录未同步），前两处代码缺陷属实并修复，第三处为记录补录。
+- 问题 1（严重）：重算采纳后 `route_` 仍是 `StubRoutePlanner` 结果——`totalDistanceM` 按起终点**直线距离**算、指令是两条英文占位（"Depart (stub)"/"Arrive…"），而偏离计算用的是合成回连折线（真实弧长）→ "已走距离按真实路线、总长按直线"，拐弯路线（如 L 形）剩余距离偏小、离终点还有几百米就判到达。仓库偏航测试全用南北向直线，直线距离=路线长度，故未暴露。
+  - 修复：把回连折线合成从"重算结果回来以后（`RouteUpdated`）"提前到"**发出重算请求时（`RerouteRequested`）"——会话在 `RerouteRequested` 时合成回连折线并 `setPolyline` 交给 `GuidanceRoutePlanner`，重算结果回来经折线注入生成**中文引导**、`totalDistanceM` 按回连折线弧长算，偏离计算再用同一条折线。补 L 形折线偏航后到达测试（`builtinRerouteOnLShapedRouteReachesArrival`，断言重算后 totalDistanceM > 直线距离且正常到达）。
+- 问题 2：契约（`NavigationTypes.h` 第 113 行）规定 `distanceToManeuverM` 是"从当前位置到动作点的沿路线距离"，但快照放的是 `instructions_[guidanceIndex_]`（已走过的路口）且距离写死为"从起点算"的绝对弧长；拐弯前一直显示"出发"、拐完才显示"左转"、到达时没切到"到达"。
+  - 修复：快照 `guidance` 改放"下一条未执行"指令（`guidanceIndex_+1`，末端取到达），`distanceToManeuverM` 动态换算为"动作点沿程位置 − 已走距离"（新增 `alongRouteDistanceM_` 成员，`applyRoute`/`abortToIdle`/`start` 重置）；到达时展示"到达目的地"。`guidanceUpdated` 事件流语义不变。对应测试（state-machine 两处、guidance 一处）按新语义更新。
+- 验证：VM 构建 0 错误 0 警告；全量 CTest **30/30**（259.26s）；`navigation-state` 32/32、`navigation-guidance` 15/15、`navigation-session` 14/14（含 L 形偏航到达）。
+- 记录：本节；project.md 进度表 12-03；navigation-state-machine.md 边界同步。
+
+### DEC-20261203-4-guidance-signal-01：guidanceUpdated 信号与快照一致——发下一条提示 + 相对距离
+
+- 负责人/日期：4 / 2026-12-03。来源：用户核对发现——快照已放"下一条未执行"，但 `guidanceUpdated` 信号仍是旧做法（走过路口才发、发刚走过的那条、距离从起点算），导致 1 号语音桥接播晚且距离错、5 号界面与语音提示不一致。
+- 问题：`NavigationStateMachine::advanceGuidanceAndProgress` 的 `guidanceIndex_` 语义为"已越过动作点数"，推进条件是"沿程越过**下一条**动作点才前进"（拐弯前一直显示上一动作、拐完才显示本次动作）；`emit guidanceUpdated(instructions_[guidanceIndex_])` 发的是刚走过的那条、`distanceToManeuverM` 仍为从起点算的绝对沿程位置。`VoiceNavigationBridge::onGuidance` 据此补距离 → 拐弯时播成"287米左转"（播晚、距离错）。
+- 修复：
+  1. `guidanceIndex_` 语义改为"下一个要执行的动作点"；推进条件改为"沿程达到**当前**动作点即前进"（`instructions_[guidanceIndex_].distanceToManeuverM`）。
+  2. `guidanceUpdated` 信号在切换时发"下一条提示 + 相对距离（绝对沿程位置 − 已走距离）"，与快照 `guidance` 完全一致。
+- 提前播报时机：离路口 200 m/50 m 各播一次属后续与 1 号对齐事项（本轮最小改动只保证信号/快照一致、距离相对、拐点前发转向），未在本轮实现，待 1 号商定由状态机按距离阈值再发还是语音侧按快照判断。
+- 验证：VM 构建 0 错误 0 警告；全量 CTest **30/30**（136.95s）；`navigation-state` 32/32、`navigation-guidance` 15/15（含重写 `sessionPolylineDrivesGuidance`：拐点前发右转+正距离、走过拐点发到达、快照与信号一致）、`navigation-session` 14/14。
+- 记录：本节；project.md 进度表 2026-12-03 追加本条。

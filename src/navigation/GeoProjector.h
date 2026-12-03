@@ -33,6 +33,8 @@ public:
 
     // 米 → WGS84；非有限输入 → nullopt。
     std::optional<p1::contracts::GeoCoordinate> inverse(p1::algorithms::model::MetricPoint point) const;
+    // 同上，按分量传入（4 号 main 分支的调用形式，合并时保留）。
+    std::optional<p1::contracts::GeoCoordinate> inverse(double xM, double yM) const { return inverse({xM, yM}); }
 
     // 投影定义与实现库，供日志/文档。
     const char* definition() const;

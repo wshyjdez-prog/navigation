@@ -139,7 +139,7 @@ FFI 是 PDF 明确要求，不能因主体为 C++ 就静默省略；1、4 号与
 | X03 | G3（条件依赖）/ 3，2 配合 | 候选路段查询、空间索引、生命周期 | 随算法库复用或单独接入；未经确认不新增强制依赖 |
 | X04 | G4（沿用的算法来源候选）/ 3 | A* C++ 源码/头文件、图输入、路径输出、线程安全与 CMake 集成 | 真实接入或确认允许的自实现方案；C++ 本地集成不再使用 NAPI |
 | X05 | G5（沿用的算法来源候选）/ 3 | HMM C++ 输入/参数、输出、依赖、线程安全 | 核实真实库及来源；最近邻/Mock 不替代 HMM 完成证据 |
-| X06 | G6 / 4 牵头，全员配合 | 状态/事件、偏航重算、引导、PAL 接口、异常与线程/回调契约 | 第 4 次必须完成真实联调并输出报告；临时本地状态机/Mock 不能替代该报告。记录双方版本、环境、样例、预期/实际、缺陷/复测结论 |
+| X06 | G6 / 4 牵头，全员配合 | 状态/事件、偏航重算、引导、PAL 接口、异常与线程/回调契约 | 第 4 次必须完成真实联调并输出报告；临时本地状态机/Mock 不能替代该报告。记录双方版本、环境、样例、预期/实际、缺陷/复测结论。第 3 次：G6 未提供接口，按**方案 B 本组实现**（`DEC-20261202-4-x06-01`，2026-12-02 补录） |
 | X07 | G7 / 2，1 配合 | SQLite schema、离线包清单/版本/校验、下载/更新恢复、随应用分发 | 按 G7 方案实现 Linux 适配；待交付时先做本地样例，替代方案不能自动等价于指定要求 |
 | X08 | G8（条件依赖）/ 5 | 如复用其数据/渲染协议，确认瓦片/路线/标记、坐标与 PAL 接口 | 新 PDF 要求本组 LinuxRenderer，可选 Qt Widget/OpenGL ES；是否复用 G8 待确认，不能以外部桌面程序代替本组适配 |
 | X09 | G10 / 1 | 第 4 次语音完善方案；本地 TTS/ASR、中文、FFI 回调与生命周期 | PDF 允许 G10 方案或本地 TTS；PDF 未提供 G10 详情，需核实联系人/接口，不能断言该组不存在；仅 TTS 不满足第 3 次 listen()/ASR 要求。**2026-11-23**：G10 未提供接口，组员 1 要求“涉及到其他组的接口时就使用开源算法代替”，第 3 次以本组开源本地语音（Piper+Vosk）实现；G10 交付后是否接入另行确认 |
@@ -193,7 +193,7 @@ FFI 是 PDF 明确要求，不能因主体为 C++ 就静默省略；1、4 号与
 | 窗口/导航/主题/公共组件基线 | 1 | 已完成（基础子项） | 真实 Wayland 桌面启动、屏幕适配、主题/组件与文件选择回传通过；源码、双平台测试、实际桌面截图与安装入口见框架说明；不包含真实导入和完整缩放验收 |
 | 数据导入/StorageAdapter/离线包 | 2（1 号整合） | 进行中 | 标准 OSM/PBF 与 OSMX 均进入根工程，Ubuntu 导入/缓存/重开测试通过；真实 OSMX 样例本次缺失跳过，完整存储及 G7/X07 离线包仍待办。**2026-11-11**：标准 OSM 改为 libosmium 提取 POI/道路/面（schema 2，POI 不上图），云端容器根 CTest 19/19；统一虚拟机复验、真实 PBF、Navit 对标（NAVIT-20261111-1-osm-feature-import-01）未完成，旧缓存需重新导入，见 docs/osm-import.md。**2026-12-01**：StorageAdapter 存储 PAL 已实现（SQLite 用户数据 + 本地文件系统离线包、随应用安装分发、用户偏好/收藏/历史），本机 Qt 6.11 预检 20/20、0 warning、安装与 CLI 冒烟通过；统一 Ubuntu 复验未执行，G7/X07 下载/更新协议仍待确认，见 docs/storage-adapter.md；**2026-12-01**：安装暂存改为 libarchive 安全写入（1 号授权，`DEC-20261201-1-offline-package-01`），`storage-adapter` 19/1 跳过 |
 | C++ A*/HMM/性能页 | 3（1/4 号整合） | 进行中（第三次作业独立审核 PASS WITH NOTES） | 连续 FMM、同一触发帧的匹配起点、有向入边重算及资源恢复已验收。Ubuntu 根 CTest 23/23、独立算法 5/5、连续导航 3/3；实采定位和真实湖北连续导航待验收；**2026-12-01**：偏航距离/沿线里程改为 Boost.Geometry R*-tree（1 号授权，`DEC-20261201-1-route-progress-01`），回归 6/6 含真实 FMM；**2026-12-03**：连续匹配改为方案 B（1 号授权，`DEC-20261203-1-map-matching-01`），新加坡错路率 7.17% → 2.64%，根 CTest 30/30、真实 FMM 35/35 |
-| LocationAdapter/导航/G6 联调 | 4 | 进行中 | 位置源契约、固定轨迹读取与 Mock 回放已完成；main（`9cc04b1`）Linux 复验通过（ctest 7/7）。**第二次作业对接层已交付（2026-11-01）**：`AsyncPlannerBridge`（QThread+Worker 线程化对接，落实契约"计算不阻塞 UI"）、`StubRoutePlanner`（确定性桩，延迟/失败/取消可注入）、`RecordingController`（验证桩）、`p1-planner-demo` 与 7 例集成测试；虚拟机实测 configure/build 零警告、全量 ctest **9/9**（新增 navigation-integration、navigation-planner-demo）。接口选择见 DEC-20261101-4-planner-bridge-interface-01（契约先行，3 号真实 A*/HMM 实现既定 `RoutePlanner` 接口即插即换）、DEC-20261101-4-async-model-01（本次忽略）。Navit 对标受阻未测（NAVIT-20261101-4-planner-bridge-01）。**第三次作业已交付（2026-11-26）**：`NavigationStateMachine` 五态状态机照契约第⑤节转换表逐条实现（requestId 单调生成、陈旧结果丢弃、stop 静默、引导推进、剩余距离/时长推算），`OffRouteDetector` 落实第⑥节策略（>15 m 且 ≥3 s ≥3 帧判偏航；重算 10 s 最小间隔、在途单请求、按样本时间戳）；补定阈值见 `DEC-20261126-4-state-machine-01`（到达 25 m、定位丢失 30 s 中止、精度 >50 m 不参与判定、回归对称判定）；`GeoClue2LocationSource`（src/pal/linux/location，权限拒绝/服务不可用可验证，Qt6::DBus 缺失自动跳过）。虚拟机全新构建 0 错误、根 CTest 全绿 25/25（新增 navigation-state 30 例 / navigation-state-demo / navigation-geoclue2）；**2026-12-01 已对齐新 main 复验**：rebase 到 3d2b513（新提交 528dee3），全新构建 212 目标 0 错误、全量 CTest 26 项（导航相关 14/14 全过；voice-adapter 冷启动超时为 1 号模块既有 flake，复跑通过）；并完成 1 号 roadmodel 开源化的评审（通过，无阻塞，见 2026-12-01 记录）。缺口：GeoClue2 真实取位需第 4 次真机联调，G6 正式联调报告属第 4 次，1 号语音桥接接入实测待集成。；**2026-12-01**：五态与偏航去抖改为 Boost.MSM、`GeoProjector` 改为 Boost.Geometry srs（1 号授权，`DEC-20261201-1-nav-fsm-01`、`DEC-20261201-1-geo-projector-01`），转换表与阈值不变，导航回归 Release 16/16、Debug 5/5 |
+| LocationAdapter/导航/G6 联调 | 4 | 进行中 | 位置源契约、固定轨迹读取与 Mock 回放已完成；main（`9cc04b1`）Linux 复验通过（ctest 7/7）。**第二次作业对接层已交付（2026-11-01）**：`AsyncPlannerBridge`（QThread+Worker 线程化对接，落实契约"计算不阻塞 UI"）、`StubRoutePlanner`（确定性桩，延迟/失败/取消可注入）、`RecordingController`（验证桩）、`p1-planner-demo` 与 7 例集成测试；虚拟机实测 configure/build 零警告、全量 ctest **9/9**（新增 navigation-integration、navigation-planner-demo）。接口选择见 DEC-20261101-4-planner-bridge-interface-01（契约先行，3 号真实 A*/HMM 实现既定 `RoutePlanner` 接口即插即换）、DEC-20261101-4-async-model-01（本次忽略）。Navit 对标受阻未测（NAVIT-20261101-4-planner-bridge-01）。**第三次作业已交付（2026-11-26）**：`NavigationStateMachine` 五态状态机照契约第⑤节转换表逐条实现（requestId 单调生成、陈旧结果丢弃、stop 静默、引导推进、剩余距离/时长推算），`OffRouteDetector` 落实第⑥节策略（>15 m 且 ≥3 s ≥3 帧判偏航；重算 10 s 最小间隔、在途单请求、按样本时间戳）；补定阈值见 `DEC-20261126-4-state-machine-01`（到达 25 m、定位丢失 30 s 中止、精度 >50 m 不参与判定、回归对称判定）；`GeoClue2LocationSource`（src/pal/linux/location，权限拒绝/服务不可用可验证，Qt6::DBus 缺失自动跳过）。虚拟机全新构建 0 错误、根 CTest 全绿 25/25（新增 navigation-state 30 例 / navigation-state-demo / navigation-geoclue2）；**2026-12-01 已对齐新 main 复验**：rebase 到 3d2b513（新提交 528dee3），全新构建 212 目标 0 错误、全量 CTest 26 项（导航相关 14/14 全过；voice-adapter 冷启动超时为 1 号模块既有 flake，复跑通过）；并完成 1 号 roadmodel 开源化的评审（通过，无阻塞，见 2026-12-01 记录）。**第三次作业补齐（2026-12-02，PR #19–#26）**：GeoClue2 三处解析缺陷修复（`47e5956`）；Flatpak/系统级授权配置样例（`92a7d21`）；`NavigationSession` 会话封装（Mock↔External/倍速/暂停/单步/重新开程）；设计文档导航状态机第 5 节、Navit 对标报告、`RouteTrackBuilder` 路线轨迹构造、会话对接说明；`GuidanceGenerator`+`GuidanceRoutePlanner` 转向引导生成（方案 B：Boost.Geometry haversine 原语 + 自写方位角分档，DEC-20261202-4-guidance-01）；第三方核对四项修复（`usePlanner` 替换语义/短段真并段/引导折线一次性注入/回放轨迹弧长与帧字段）与测试补强；开源路由算法性能基准 `p1_algorithms_route_bench` 入库（2026-11-23 完成但遗漏推送，本日补齐）。虚拟机验证：全新构建 0 错误、4 号零警告，全量 CTest 29 项（导航相关 14/14 全过；voice-adapter 冷启动抖动为 1 号模块既有 flake，复跑通过）。缺口：GeoClue2 真实取位需第 4 次真机联调，G6 正式联调报告属第 4 次；会话接入应用（`src/app`/`src/ui` 零引用，1/5 号）；偏离量来源（3 号 `MapMatchResult` 两字段，契约 6.1）。；**2026-12-01**：五态与偏航去抖改为 Boost.MSM、`GeoProjector` 改为 Boost.Geometry srs（1 号授权，`DEC-20261201-1-nav-fsm-01`、`DEC-20261201-1-geo-projector-01`），转换表与阈值不变，导航回归 Release 16/16、Debug 5/5 |
 | LinuxRenderer/地图/仪表盘 | 5（1 号整合复验） | 进行中 | 异步 Qt 渲染与 MapPage 在统一 Ubuntu 测试和真实 Wayland 首帧/截图通过；输入仍为 Mock，真实数据、仪表盘及 OpenGL ES 未验收。**2026-11-11**：金字塔瓦片增加分级面名称（方案 A，DEC-20261111-1-area-labels-01），根 CTest 19/19；Navit 渲染对标受阻（NAVIT-20261111-1-area-labels-01）；同日修复拖动/缩放边缘空白（方案 A 外扩帧+渐进+粗底图，DEC-20261111-1-edge-loading-01）；新增地图清晰度高/中/低（NAVIT-20261111-1-map-clarity-01）。**2026-12-02**（1 号跨模块）：地图“导航”按钮与 GPS 漂移模拟点；模拟导航改为“真值 → 模拟 GPS → 连续 FMM 匹配 → 偏航重算”，车辆显示匹配位置，拖动可离开道路模拟偏航，见同日两条记录 |
 | LinuxVoiceAdapter/用户页面 | 1，2/4 配合 | 进行中（语音 PAL 已实现并测试） | 2026-11-23：Piper+Vosk、C ABI/FFI、生命周期、麦克风探测/同意、语音页、导航桥接，CTest voice-* 3 项通过（DEC-20261123-1-voice-backend-01）。**2026-12-02**：地图页模拟导航接入语音引导（转弯前后、即将到达、行车模式限速、偏航），转弯识别经 A/B 对比选定方案 B（`DEC-20261202-1-guidance-maneuver-01`），见同日记录。待：真人语音/扬声器实测、接入 4 号真实状态机、Navit espeak-ng 命令行补测（NAVIT-20261123-1-voice-01）、Flatpak 构建；用户页面（收藏/历史/偏好）属第 4 次 |
 | Linux 发布与最终材料 | 全员，1 汇总 | 未开始 | 逐次收集运行证据、G6 报告和 3–5 分钟视频 |
@@ -554,7 +554,7 @@ Navit 对标报告 ID、双方基线、主要差异、限制/未测或不适用�
 - 负责人：4。状态：**已完成**（复验与评审两项，代码零改动——即评审通过本身）。
 - 复验：分支 `codex/member-4/assignment3-state-machine` 由 `d5bbe91`（基于 3091c8b）rebase 到 `3d2b513`（新提交 `528dee3`，含 1 号 roadmodel 开源化、轨迹点两项增量；rebase 时 ai_log 冲突按"保留 main 对话 27/28、4 号改编号对话 29"解决，并修正 4 号工具表行错编号 16→29）。统一虚拟机全新构建：configure 0 / build 212 目标 0 错误，警告仅 3 条且均为既有（2 号 MapAreas ×2、5 号 MapScene ×1），4 号代码零警告；全量 CTest 26 项首跑 25/26，唯一超时为 1 号 voice-adapter（冷启动抖动，复跑 56.17 s Passed，非回归），导航相关 14 项全过。证据：VM `/tmp/rb-cfg.log`、`/tmp/rb-bld.log`、`/tmp/rb-ctest.log`。
 - roadmodel 评审（4 号，对接层/状态机作者视角）：**通过，无阻塞问题**。要点：①契约兼容——不改 `contracts::RoutePlanner`/`NavigationController`，4 号的 AsyncPlannerBridge/NavigationStateMachine/OffRouteDetector/GeoClue2LocationSource 零改动兼容（已由复验证实）；②线程安全——构建后全部查询 const，搜索中间状态（distance/rank/color/incoming）均为栈上局部，任意 worker 并发安全；③ID 兼容——NodeId=index+1、EdgeId 沿用调用方，FMM shapefile 与旧 findRoute(GraphData) 不受影响；④取消语义——构建期每 4096 项、搜索期每 256 顶点检查，`RouteStatus::Cancelled` 与桥"取消零回调"衔接正确；⑤失败结果全清空不残留部分几何，与状态机"失败不得污染当前路线"契合。两条非阻塞观察：模型强制 cost=length、行车模式仅子图过滤无限速惩罚（若未来引入惩罚，直线下界启发仍正确但变弱）；snap 返回 0 基索引与 graph() 导出 NodeId=index+1 两套编号并存（头文件已注明，建议保持）。
-- 下一步：4 号分支待合入 main（PR 待开）；G6 预联调/真实定位属第 4 次；1 号语音桥接接入实测待集成。
+- 下一步：~~4 号分支待合入 main（PR 待开）~~ → **已于 2026-12-01 经 PR #18 合入 main**（合并节点 `87ad7c5`，保留 `528dee3` 交付与 `8953a63` 复验记录）；G6 预联调/真实定位属第 4 次；1 号语音桥接接入实测待集成。
 - 记录：ai_log 对话 29（验证补充节）；决策无新增（评审非决策）。
 
 ### 2026-11-23：成员 3 连续导航算法接入
@@ -741,3 +741,56 @@ Navit 对标报告 ID、双方基线、主要差异、限制/未测或不适用�
 - 修复（`src/ui/map/SimulatedDrive.{h,cpp}`）：松开后处于等待状态时，若地图匹配连续 `kSettleOnRouteFixes` = 4 次判定在路线上（≤ 15 m 且无重算进行中，长于 3 s 偏航确认窗口），车辆回到路线上离松开点最近处继续行驶；匹配位置偏离 > 15 m 时计数清零，仍按原规则等待重算。拖动开始、开始导航时清零；真实定位模式不适用。未改匹配稳定层与偏航阈值。
 - 测试：新增 `LiveNavigationTests::dragJustOffRouteResumes`（合成网格，拖到路线北 22 m：修复前 30 s 不恢复，修复后 4 s 回到路线并到达；进入 `map-simulated-drive-fmm`）。新加坡 CBD 临时程序三种拖动：原停住场景 6 s 恢复、小幅拖动立即回线、约 180 m 拖动照常偏航重算，均到达。根 CTest 31/31，真实 FMM 40/40，business 相关 7/7（含武汉/新加坡 `realDriveReroute`）。
 - 日志：AI 日志 43（同一任务合并）。
+### 2026-12-01：GeoClue2 三处解析缺陷修复（第三方分析核实项）
+
+- 负责人：4。状态：**已完成（分支待推送）**。来源：用户提供第三方分析长文（8 条），逐条源码核对全部属实后，按其建议的补做顺序先修 4 号可独立完成的三处。
+- 修复内容（提交 `47e5956`，分支 `codex/member-4/fix-geoclue2-parsing`，基于 main@84beb02，`GeoClue2LocationSource.{h,cpp}` 与 `tests/GeoClue2Tests.cpp`）：
+  - **Timestamp**：GetAll 对 D-Bus 结构体 (tt) 返回 `QDBusArgument`，原 `.toList()` 恒为空表 → 真实路径时间戳永远退化为墙钟（影响偏航计时与到达判定的样本时刻口径）。新增纯函数 `parseGeoClue2Timestamp()`：`QDBusArgument` 手工拆包与 `QVariantList` 兼容形态都支持；缺失/形态不符仍退化墙钟。
+  - **Altitude**：GeoClue2 约定未知时为 `-DBL_MAX`，原 `altitude != 0.0` 判断会把"海拔恰 0 m"与"未知"都当有效，且结果误写进 `verticalAccuracyM`（GeoClue2 无垂直精度字段）。改为命中时写 `coordinate.altitudeM`，`verticalAccuracyM` 保持空（契约允许缺省）。
+  - **DesktopId**：默认值经 `defaultGeoClue2DesktopId()` 按环境解析——存在 `/.flatpak-info`（Flatpak 沙箱）为 `cn.p1.Navigation`（与 1 号 flatpak 清单 app-id 一致），原生安装仍为 `p1-navigation`（与已装 `p1-navigation.desktop` / geoclue 授权一致）。
+- 测试：`GeoClue2Tests` 新增 `timestampParsing`（list/缺失/形态不符/空指针 6 组断言）；QDBusArgument 分支为反序列化只读，无法单测凭空构造，由真机联调覆盖（试错记录见 ai_log 对话 44）。
+- 验证：虚拟机全新克隆 main@84beb02 + 修复提交，构建 0 错误 0 警告，全量 CTest **26/26**（含 navigation-geoclue2）。证据：VM `/tmp/m4fix-bld4.log`、`/tmp/m4fix-ct2.log`。
+- 未修复（如实，需协作/排期）：状态机接 `NavigationWorkflow` + UI 导航控制（需 1/5 号）；偏航判定接 3 号 FMM；~~转向引导生成~~（→ 2026-12-02 已完成，见下节）；DEC 确认原文补录与 ai_log"我的理解"待填。
+- 记录：ai_log 对话 44（含 8 条分析核对结论、PR #18 合入、VM 黑屏修复）；决策无新增。
+
+### 2026-12-02：4 号转向引导生成（开源算法落点，方案 B）
+
+- 负责人：4。状态：**已完成**（`DEC-20261202-4-guidance-01`；组长负责集成与优化，4 号按任务书独立推进份内工作）。
+- 能力：路线折线 → 转向引导指令串。`GuidanceGenerator` 纯函数按相邻段方位角变化分档映射契约 `GuidanceKind`（<10° 直行不提示 / 10–20° 继续直行 / 20–45° 微转 / 45–120° 转向 / 120–160° 急转 / ≥160° 掉头，阈值可注入）；段长 Boost.Geometry haversine（R=6371008.8，与 1 号 roadmodel 同库同口径）；短段并段守卫、非法输入拒绝。`GuidanceRoutePlanner` 装饰器可包装任意 `RoutePlanner`（含 3 号未来真实规划器），规划回流时注入真实引导替换 stub"出发/到达"占位（QMutex 保护折线）；`NavigationSession::startSimulated(request, 折线)` 重载一条 WGS84 折线同时驱动回放轨迹与真实引导。
+- 测试：新增 `navigation-guidance` 11 例（分档/镜像/沿程距离手算交叉验证 haversine/短段并段/阈值注入/确定性/非法拒绝/会话全链路）。
+- 验证：虚拟机统一构建 0 错误、4 号零警告（3 条既有警告为 2 号/5 号模块）；全量 CTest **29/29**（新增 11 例 477 ms，原 28 项无回归）。
+- 开源与许可边界：Boost.Geometry BSL-1.0（未改源码）；分档思路参考 OSRM（BSD-2）/Valhalla（MIT）公开口径，未复制代码；GPL-2 的 Navit 仅参考思路不复制代码。偏离量归 3 号给出（契约第 6.1/第 8 节），4 号不自算。
+- 已知边界：环岛与靠左/靠右车道提示需路网属性输入，折线输入不适用；路线折线由 1 号集成时喂入（接口已备）。
+- 记录：ai_log 对话 45；决策 `DEC-20261202-4-guidance-01`。
+
+### 2026-12-02：4 号第三方核对四项修复 + 记录补录（X06/阈值确认原文）
+
+- 负责人：4。状态：**已完成（分支 `codex/member-4/assignment3-fixes`，待推送）**。来源：用户提供第三方核对长文，逐条在源码核实——四项代码问题全部属实，均已修复并补测试。
+- 修复内容（提交 `eac0e54`，基于 main@269d81a）：
+  - **`usePlanner()` 二次接入崩溃**（#20 引入）：会话构造即 `attachPlanner` 默认规划器，桥的 `Q_ASSERT(planner_ == nullptr)` 使 `usePlanner()` Debug 必崩（退出码 134）；Release 下旧规划器泄漏且新旧同时收请求。修复：`AsyncPlannerBridge::attachPlanner` 改**替换语义**（控制器接线移至构造时一次；旧规划器断开连接后确定性回收）；`NavigationSession::usePlanner` 替换后置空 `defaultPlanner_`（折线重载如实返回 0）。回归测试 `plannerReplacement`（含替换后仅新规划器收请求、二次替换）。
+  - **路口短段转向漏报**：原"短段守卫"是直接跳过顶点（注释与 DEC 写的是并段，实现不符）——拐角带 1.5 m 短段时两个相邻顶点都被跳过，右转整体消失。修复：**真并段**（短段连接的连续顶点归簇；入/出方位取簇边界长段方位；机动点距离取簇入口累计弧长）；无短段时行为与原逐顶点判定一致。测试 `shortSegmentMergedNotSkipped` / `shortSegmentStraightStaysSilent`。
+  - **引导折线陈旧注入**：折线设置后永不清除，偏航重算/新开程仍按旧折线注入（与新路线错配、距离从旧起点算）。修复：折线**一次性注入**（首次 routeReady 消费即失效）+ `start()`/`startSimulated(request, track)` 开程前清除残留折线。测试 `decoratorPolylineIsOneShot`。
+  - **模拟轨迹三处小问题**：每帧补 `speedMps`/`bearingDeg`（供 5 号仪表盘）；帧时间戳改弧长/速度折算（末帧间隔随剩余距离缩短）；累计弧长改 Boost.Geometry haversine（新增 `SphericalGeometry.{h,cpp}` 统一入口，与引导生成同口径，去掉自写等距圆柱投影，`RouteTrackOptions::metresPerDegLat` 移除）。
+- 测试：`navigation-session` 7 场景（+1）、`navigation-guidance` 13 例（+2，原短段用例改写为并段语义）、`navigation-route-track` 6 例（时间戳/速度/方向断言重写）。
+- 验证：VM 构建 0 错误、4 号零警告；全量 CTest 首跑 28/29（唯一失败为 1 号 voice-adapter 冷启动抖动，单独复跑 48.11 s 通过，非本次改动），导航相关全部通过。
+- 记录补录（本轮一并）：`DEC-20261126-4-state-machine-01` 阈值确认原文"1确认"；新增 `DEC-20261202-4-x06-01`（X06 第 3 次方案 B 本组实现）；`DEC-20261202-4-guidance-01` 补实现确认原文"忽略+做 B"与修订记录；ai_log 对话 29/44/45"我的理解"移出引用块（格式合规，内容仍待用户填写）；本节与 ai_log 对话 46。
+- 不是 4 号的（如实）：会话接入应用（`src/app`/`src/ui` 零引用，归 1/5 号）、偏离距离来源（3 号 `MapMatchResult` 两字段）——记录为待联调。
+
+### 2026-12-02：4 号核对三问题修复——进度表、Navit 报告证据、基准入库
+
+- 负责人：4。状态：**已完成**。来源：第三方核对三项（进度表未更新、Navit 报告缺原始数据且基线与结果对不上、第 2 次基准分支未推送），逐项核实属实后修复。
+- ①进度表 4 号行补 12-02 交付摘要（PR #19–#26，全量 CTest 29 项，缺口更新为：GeoClue2 真机/G6 联调第 4 次、会话接应用归 1/5 号、偏离量归 3 号）。
+- ②`NAVIT-20261202-4-navigation-engine-01` 在 main `d1e4f80` 复测修正（基线/结果统一，附修订说明）：全新构建 0 错误、4 号零警告；全量 CTest 29/29（288.59 s）；demo 3 次墙钟 0.72/0.72/0.73 s、RSS 11,316/11,332/11,348 KB。原始数据落 `docs/benchmarks/navit/NAVIT-20261202-4-navigation-engine-01/`（environment/run×3/ctest/sha256）。受阻报告 `NAVIT-20261101-4-planner-bridge-01` 补复现命令与"日志当时未留存，如实登记不回填"说明。
+- ③`assignment2-bench`（`e0c2626`，2026-11-23 完成未推送）经 **PR #26** 合入 main：`p1_algorithms_route_bench`（Boost 同图 5 算法对比，交叉验证）。VM 实测入 `docs/benchmarks/route-algorithm-bench/`（`run-20261202.json`），决策入 `DEC-20261202-4-route-bench-01`，ai_log 对话 47。
+
+### 2026-12-03：4 号方案 B 落地 + GeoClue2 真实取位 + 二次修复/再修（偏航、沿程、引导展示）
+
+- 负责人：4。状态：**已完成**（`DEC-20261203-4-plan-b-deviation-01/02/03`；PR #28–#31 合入 main，`f95f614` 前指向再修分支）。
+- ①**方案 B 偏离量/沿程来源落地**（PR #28/#29）：`RouteDeviationCalculator`（Boost.Geometry cross_track，R=6371008.8 与 1 号 roadmodel 同口径）算点到路线折线距离；`NavigationSession` 内置该源自动应答 `mapMatchRequested`；`sphericalBearingDeg` 手写 atan2 换 Boost azimuth 算法、`GeoProjector` 等距圆柱换 tmerc。VM 全量 CTest 30/30。
+- ②**GeoClue2 真实取位成功路径**（PR #30）：geoclue 2.7 静态源（`/etc/geolocation`）走通 Active+首个样本（geoclue 手册公开示例坐标，非真实位置）；补门控测试 `staticSourceRealFix`（含真实 `(tt)` Timestamp 报文，补上 `QDBusArgument` 分支无法单测的缺口）。文档 `docs/location-adapter.md` 第 6 节。
+- ③**二次修复**（PR #31）：内置源补填 `alongRouteDistanceM`（此前只有横向偏离，真实流程到不了"到达"、剩余距离与转向提示不更新）；重算后合成"偏航点→回连垂足→原路线剩余"回连折线（此前每趟仅检测一次偏航）。
+- ④**再修**（本轮，待推送）：重算剩余距离按折线弧长（回连折线合成提前到 `RerouteRequested` 时交给装饰器，中文引导+弧长 totalDistanceM，避免拐弯路线提前判到达）；快照 `guidance` 放下一条未执行 + 距离实时换算（契约第 113 行相对距离口径）。补 L 形偏航后到达测试。
+- 验证：VM 构建 0 错误 0 警告；全量 CTest **30/30**（再修后 259.26s）。
+- 边界（如实）：判定逻辑（15m/3s 阈值、去重）零改动；偏离量/沿程最终归属仍为 3 号方案 A 接口（3 号确认原文待补）；会话接应用页面归 1/5 号、语音桥接真实状态机未做、端到端录屏未做。
+
+- ⑤**guidanceUpdated 信号与快照一致**（`DEC-20261203-4-guidance-signal-01`）：`guidanceIndex_` 语义改"下一个要执行的动作点"、推进改"达到当前动作点即前进"；信号发"下一条提示 + 相对距离"，与快照一致（此前信号发刚走过的那条、距离从起点算，语音播晚且错）。提前播报时机（200m/50m）待与 1 号对齐。

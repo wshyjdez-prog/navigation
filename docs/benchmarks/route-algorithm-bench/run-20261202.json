@@ -1,0 +1,33 @@
+{
+  "algorithms": ["member3-findRoute(end-to-end)", "boost-dijkstra-early-exit", "boost-astar-h0", "boost-astar-euclid", "boost-bellman-ford"],
+  "graphs": [
+    {"nodes": 1024, "edges": 4010, "queries": 10,
+     "results": [
+       {"name": "member3-findRoute(end-to-end)", "avg_ms": 15.40, "p50_ms": 15.12, "p95_ms": 24.62, "runs": 10, "reached": 10},
+       {"name": "boost-dijkstra-early-exit", "avg_ms": 4.87, "p50_ms": 4.64, "p95_ms": 10.97, "runs": 10, "reached": 10},
+       {"name": "boost-astar-h0", "avg_ms": 4.46, "p50_ms": 5.39, "p95_ms": 8.35, "runs": 10, "reached": 10},
+       {"name": "boost-astar-euclid", "avg_ms": 3.64, "p50_ms": 4.24, "p95_ms": 7.70, "runs": 10, "reached": 10},
+       {"name": "boost-bellman-ford", "avg_ms": 91.93, "p50_ms": 83.82, "p95_ms": 199.33, "runs": 10, "reached": 10}
+     ]}
+,
+    {"nodes": 4900, "edges": 19571, "queries": 10,
+     "results": [
+       {"name": "member3-findRoute(end-to-end)", "avg_ms": 86.18, "p50_ms": 84.19, "p95_ms": 140.22, "runs": 10, "reached": 10},
+       {"name": "boost-dijkstra-early-exit", "avg_ms": 15.34, "p50_ms": 20.02, "p95_ms": 23.83, "runs": 10, "reached": 10},
+       {"name": "boost-astar-h0", "avg_ms": 17.15, "p50_ms": 20.98, "p95_ms": 27.12, "runs": 10, "reached": 10},
+       {"name": "boost-astar-euclid", "avg_ms": 15.87, "p50_ms": 16.64, "p95_ms": 26.68, "runs": 10, "reached": 10},
+       {"name": "boost-bellman-ford", "avg_ms": 720.41, "p50_ms": 770.31, "p95_ms": 1405.56, "runs": 10, "reached": 10}
+     ]}
+,
+    {"nodes": 19600, "edges": 78804, "queries": 10,
+     "results": [
+       {"name": "member3-findRoute(end-to-end)", "avg_ms": 378.38, "p50_ms": 377.86, "p95_ms": 427.54, "runs": 10, "reached": 10},
+       {"name": "boost-dijkstra-early-exit", "avg_ms": 80.77, "p50_ms": 83.80, "p95_ms": 115.52, "runs": 10, "reached": 10},
+       {"name": "boost-astar-h0", "avg_ms": 79.52, "p50_ms": 83.10, "p95_ms": 116.15, "runs": 10, "reached": 10},
+       {"name": "boost-astar-euclid", "avg_ms": 81.42, "p50_ms": 81.61, "p95_ms": 120.53, "runs": 10, "reached": 10},
+       {"name": "boost-bellman-ford", "avg_ms": 3507.47, "p50_ms": 3507.47, "p95_ms": 3507.47, "runs": 1, "reached": 1}
+     ]}
+
+  ],
+  "cost_cross_verified": true
+}

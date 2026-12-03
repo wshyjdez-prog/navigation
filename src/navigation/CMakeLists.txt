@@ -26,11 +26,33 @@ add_library(p1_navigation STATIC
     RecordingController.h
     # 第 3 次作业：正式状态机与偏航去抖器（均含 Q_OBJECT）。
     NavigationStateMachine.h
-    OffRouteDetector.h)
+    OffRouteDetector.h
+    # 第 3 次作业：导航会话封装（路线→模拟定位→状态机→快照的应用侧装配层）
+    # 与路线折线→回放轨迹构造器（对接 5 号界面/真实 A* 路线）。
+    NavigationSession.h
+    NavigationSession.cpp
+    RouteTrackBuilder.h
+    RouteTrackBuilder.cpp
+    # 第 3 次作业：转向引导生成（纯函数）+ 引导注入规划装饰器（含 Q_OBJECT）。
+    GuidanceGenerator.h
+    GuidanceGenerator.cpp
+    GuidanceRoutePlanner.h
+    GuidanceRoutePlanner.cpp
+    # 修复轮：球面几何原语统一入口（haversine/方位角，Boost.Geometry）。
+    SphericalGeometry.h
+    SphericalGeometry.cpp
+    # 方案 B 过渡（2026-12-03）：内置偏离量计算（点到路线折线，Boost.Geometry
+    # cross_track；偏离量最终归属仍为 3 号方案 A 接口，见
+    # docs/navigation-session-integration.md 第 4 节）。
+    RouteDeviationCalculator.h
+    RouteDeviationCalculator.cpp)
 # 子目录中相对路径 src 会解析为 src/navigation/src，故使用绝对路径。
 target_include_directories(p1_navigation PUBLIC
     "${CMAKE_SOURCE_DIR}/src"
     "${CMAKE_SOURCE_DIR}/include")
+# 转向引导生成（方案 B，DEC-20261202-4-guidance-01）用 Boost.Geometry haversine；
+# 状态机（Boost.MSM，DEC-20261201-1-nav-fsm-01）同为 BSL-1.0 头文件库。
+find_package(Boost 1.74 REQUIRED)
 target_link_libraries(p1_navigation PUBLIC Qt6::Core PRIVATE Boost::headers)
 if(TARGET p1_algorithms_contracts)
     target_link_libraries(p1_navigation PUBLIC p1_algorithms_contracts)
@@ -102,6 +124,46 @@ if(BUILD_TESTING)
         "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
     add_test(NAME navigation-state COMMAND p1-navigation-state-tests)
     set_tests_properties(navigation-state PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # 导航会话封装测试：全链路（路线→回放→状态机→快照经会话转发）、暂停/恢复
+    # 两层语义、倍速/跳转/单步、stop 后零回调、定位来源切换（Mock↔External）。
+    qt_add_executable(p1-navigation-session-tests tests/NavigationSessionTests.cpp)
+    target_link_libraries(p1-navigation-session-tests PRIVATE p1_navigation Qt6::Test)
+    target_compile_options(p1-navigation-session-tests PRIVATE
+        "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
+        "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+    add_test(NAME navigation-session COMMAND p1-navigation-session-tests)
+    set_tests_properties(navigation-session PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # 路线折线→回放轨迹构造器测试：等距采样/跨段插值/末点守卫/非法输入拒绝/
+    # 与会话联通（路线轨迹驱动模拟导航）。
+    qt_add_executable(p1-route-track-tests tests/RouteTrackBuilderTests.cpp)
+    target_link_libraries(p1-route-track-tests PRIVATE p1_navigation Qt6::Test)
+    target_compile_options(p1-route-track-tests PRIVATE
+        "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
+        "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+    add_test(NAME navigation-route-track COMMAND p1-route-track-tests)
+    set_tests_properties(navigation-route-track PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # 转向引导生成测试：分类分档/沿程距离/短段并段/非法输入拒绝/会话全链路
+    # （折线 → 规划回流注入真实引导 → 状态机推进 guidanceUpdated）。
+    qt_add_executable(p1-navigation-guidance-tests tests/GuidanceGeneratorTests.cpp)
+    target_link_libraries(p1-navigation-guidance-tests PRIVATE p1_navigation Qt6::Test)
+    target_compile_options(p1-navigation-guidance-tests PRIVATE
+        "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
+        "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+    add_test(NAME navigation-guidance COMMAND p1-navigation-guidance-tests)
+    set_tests_properties(navigation-guidance PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    # 偏离量计算（方案 B 过渡）单元测试：无证据路径/沿线零距离/横向 20 m/
+    # 段外端点距离/多段最小值/确定性。
+    qt_add_executable(p1-route-deviation-tests tests/RouteDeviationCalculatorTests.cpp)
+    target_link_libraries(p1-route-deviation-tests PRIVATE p1_navigation Qt6::Test)
+    target_compile_options(p1-route-deviation-tests PRIVATE
+        "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
+        "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+    add_test(NAME navigation-route-deviation COMMAND p1-route-deviation-tests)
+    set_tests_properties(navigation-route-deviation PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
 # ── 4 号：3 号真实 A* 规划器对接（P1_NAVIGATION_REAL_PLANNER=ON 时参与构建）──

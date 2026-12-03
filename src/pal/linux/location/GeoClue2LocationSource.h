@@ -11,8 +11,10 @@
 //     定位丢失计时）；首个位置到达转 Active；服务不存在/GetClient 失败 → Unavailable；
 //     Start 被拒（桌面 ID 未授权等）→ PermissionDenied。均可由测试验证。
 //
-// 权限模型：GeoClue2 按调用方 DesktopId 的 .desktop 文件授权（/etc/geoclue/ 或
-// /usr/share/geoclue2/ 配置）；未授权时 Start 回复 AccessDenied → 本类发 PermissionDenied。
+// 权限模型：GeoClue2 按调用方 DesktopId 授权——桌面会话内由授权代理（如
+// gnome-shell）向用户确认；无代理场景需在 /etc/geoclue/geoclue.conf 或
+// /etc/geoclue/conf.d/ 加 per-app 配置（样例见 packaging/linux/geoclue/conf.d/）。
+// 未授权时 Start 回复 AccessDenied → 本类发 PermissionDenied。
 //
 // 替换点：实现 contracts::LocationSource，导航状态机经 attachLocationSource() 使用，
 // 与 MockLocationSource（回放）可互换，导航层零改动。
@@ -23,8 +25,19 @@
 #include <QDBusPendingCallWatcher>
 #include <QString>
 #include <QTimer>
+#include <QVariant>
 
 namespace p1::pal {
+
+// GeoClue2 Location.Timestamp 属性为 D-Bus 结构体 (tt)：秒 + 微秒。经 GetAll 取回的
+// 复合类型在 QVariant 中是 QDBusArgument，直接 .toList() 会得到空表；本函数两种形态
+// 都能解析。返回 false 表示缺失/形态不符（调用方退化为墙钟，契约仍满足）。
+bool parseGeoClue2Timestamp(const QVariant& value, std::int64_t* outMs);
+
+// 默认 DesktopId：Flatpak 沙箱（存在 /.flatpak-info）内为应用 id cn.p1.Navigation
+// （与 packaging/flatpak/cn.p1.Navigation.yml 的 app-id 一致）；原生安装为
+// p1-navigation（与 packaging/linux/p1-navigation.desktop 及 geoclue 授权配置一致）。
+QString defaultGeoClue2DesktopId();
 
 class GeoClue2LocationSource final : public p1::contracts::LocationSource {
     Q_OBJECT
@@ -34,7 +47,9 @@ public:
     explicit GeoClue2LocationSource(QObject* parent = nullptr);
     ~GeoClue2LocationSource() override;
 
-    // GeoClue2 客户端标识（须在系统 /usr/share/geoclue2/ 中有对应 .desktop 授权才能取到位置）。
+    // GeoClue2 客户端标识（DesktopId，须获得 geoclue 授权才能取到位置——
+    // 配置方法见 packaging/linux/geoclue/conf.d/50-p1-navigation.conf 与 docs/location-adapter.md）。
+    // 默认值经 defaultGeoClue2DesktopId() 按运行环境（原生/Flatpak）解析。
     void setDesktopId(const QString& desktopId) { desktopId_ = desktopId; }
     QString desktopId() const { return desktopId_; }
     // 请求的精度等级（GeoClue2 枚举：1=国家 2=城市 3=街区 4=街道 6=精确）。1..8。
@@ -69,7 +84,7 @@ private:
 
     QTimer startTimer_; // start() 超时保护（Starting 状态最长 10 秒）
 
-    QString desktopId_ = QStringLiteral("p1-navigation");
+    QString desktopId_ = defaultGeoClue2DesktopId();
     std::uint32_t accuracyLevel_ = kDefaultAccuracyLevel;
     p1::contracts::LocationStatus status_ = p1::contracts::LocationStatus::Idle;
     std::uint64_t sessionId_ = 0;

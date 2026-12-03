@@ -137,6 +137,11 @@ private:
     std::optional<p1::contracts::RoutePlanRef> route_;
     std::vector<p1::contracts::GuidanceInstruction> instructions_;
     std::size_t guidanceIndex_ = 0;
+    // 当前已沿路线行驶的距离（最近一次匹配回流的 alongRouteDistanceM）。引导
+    // 展示用：快照的 guidance 放下一条未执行指令，其 distanceToManeuverM 动态
+    // 换算为"下一条动作点沿程位置 − 已走距离"（契约第 113 行相对距离口径，
+    // 2026-12-03 再修）。
+    std::optional<double> alongRouteDistanceM_;
     std::optional<double> remainingDistanceM_;
     std::optional<double> remainingDurationSec_;
     std::optional<p1::contracts::PositionSample> position_;

@@ -1,0 +1,11 @@
+# NAVIT-20261202-4-navigation-engine-01 环境（2026-12-02）
+Ubuntu 24.04.4 LTS (noble)
+GCC 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.1)
+CMake 3.28.3
+Ninja 1.11.1
+Boost 1.83.0 (libboost-dev 1.83.0.1ubuntu2)
+Qt 6.4.2
+构建类型：Debug（CMAKE_BUILD_TYPE=Debug，Ninja）
+vCPU：2；内存 7.8 GiB
+基线：main d1e4f80（PR #18–#25）
+构建目录：~/navigation-m4gd/build-nav（全新 configure+build，0 错误）

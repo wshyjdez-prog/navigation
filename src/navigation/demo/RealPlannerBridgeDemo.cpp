@@ -10,8 +10,9 @@
 // 样例路网（member3-astar-synthetic v1，米制，节点 id→坐标）：
 //   900(0,0) → 42(3,0) → 5(6,0)，另有 701(0,5)、777(99,99 无边)。
 //   最优解 900→42→5：cost 3+3=6 m（直连边 900→5 cost 9 更差）。
-// 投影原点取 WGS84 (60°N, 116°E)；节点坐标经等距圆柱投影往返（误差 ~1e-13 m，
-// 远小于 3 号 locateNode 的 1e-6 m 吸附容差）。
+// 投影原点取 WGS84 (60°N, 116°E)；投影为 1 号 roadmodel 同款 Boost.Geometry
+// srs tmerc（开源口径统一，2026-12-03）。节点坐标经投影器逆变换构造（与投影
+// 同源，往返误差 ~1e-9 m，远小于 3 号 locateNode 的 1e-6 m 吸附容差）。
 //
 // 本程序退出码 0 即演示成功；注册为 ctest navigation-real-planner-demo
 // （P1_NAVIGATION_REAL_PLANNER=ON 时参与构建）。
@@ -29,7 +30,6 @@
 #include <QEventLoop>
 #include <QThread>
 #include <QTimer>
-#include <QtMath>
 
 #include <cmath>
 #include <cstdio>
@@ -44,16 +44,17 @@ namespace {
 constexpr double kOriginLatDeg = 60.0;
 constexpr double kOriginLonDeg = 116.0;
 
+// 投影器：Boost.Geometry srs tmerc（与 1 号 roadmodel 同款，开源口径统一）。
 GeoProjector makeProjector() {
     return GeoProjector(kOriginLatDeg, kOriginLonDeg);
 }
 
-// 把样例图节点坐标逆投影为 WGS84（演示输入构造）。
+// 把样例图节点坐标逆投影为 WGS84（演示输入构造；经投影器逆变换保证与投影
+// 同源，往返误差 ~1e-9 m，可被 1e-6 m 容差吸附）。
 p1::contracts::GeoCoordinate nodeCoordinate(double xM, double yM) {
-    // 由投影器的逆变换生成节点 WGS84 坐标，正逆同源，往返误差远小于 1e-6 m 吸附容差。
-    const auto c = makeProjector().inverse({xM, yM});
-    Q_ASSERT(c.has_value());
-    return *c;
+    const auto coordinate = makeProjector().inverse(xM, yM);
+    Q_ASSERT(coordinate.has_value());
+    return *coordinate;
 }
 
 // dataVersion 必须与图的 metadata.version 完全一致（3 号 requestRoute 硬性校验），
