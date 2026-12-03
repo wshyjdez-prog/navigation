@@ -1,0 +1,3 @@
+	Command being timed: "build/p1-matching-trial --cache /home/abt/.local/share/P1Linux/p1-navigation/imports/2e6d5a8a-5aeb-45c3-b868-a291527e2d47.sqlite --variant B --areas thomson-n2s,toapayoh-w2e --seeds 1 --profiles default --out /tmp/claude-1000/-home-abt-navigation/98069a23-2292-491c-afca-1639e5c6ccb1/scratchpad/latency/runs-B.csv --fixes /tmp/claude-1000/-home-abt-navigation/98069a23-2292-491c-afca-1639e5c6ccb1/scratchpad/latency/fixes-B.csv"
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:59.49
+	Maximum resident set size (kbytes): 85772

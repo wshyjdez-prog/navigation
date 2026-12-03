@@ -1,0 +1,2 @@
+runs=7 warmup=0 samples/run=200000 median_ns=325.6 min_ns=321.0 max_ns=333.4
+peakRSS_KB=4100

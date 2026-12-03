@@ -1,0 +1,3 @@
+variant,k,r,e,rt,adaptive,snap,area,profile,seed,route_m,fixes,matched,wrong,wrong_pct,jumps,longest_wrong_s,cross_p50,cross_p95,err_p50,err_p95,false_reroutes,match_ms_p50,match_ms_p95
+B,48,120,10,0.5,1,1,thomson-n2s,default,1,3240,295,294,6,2.04,6,2,0.00,0.00,5.57,10.58,0,262.1,267.4
+B,48,120,10,0.5,1,1,toapayoh-w2e,default,1,1516,138,137,12,8.76,8,7,0.00,8.59,4.19,11.10,0,285.2,294.1

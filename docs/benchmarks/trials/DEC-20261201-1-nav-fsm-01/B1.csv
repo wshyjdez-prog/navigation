@@ -1,0 +1,13 @@
+backend: B1 Boost.MSM
+nav_events,2000000
+nav_ns_per_event_median,4.26
+nav_ns_per_event_p95,4.54
+nav_events_per_s,234631628
+nav_accepted_per_cycle,8 (expect 8)
+debounce_samples,2000000
+debounce_ns_per_feed_mean,5.29
+debounce_feed_sampled_p95_ns,33
+debounce_feeds_per_s,188917799
+debounce_off_confirmed,59050
+debounce_back_confirmed,59050
+debounce_mismatch_vs_baseline,0

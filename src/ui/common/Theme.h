@@ -18,6 +18,8 @@ struct MapColors {
     QColor landuse, green, water, building, buildingEdge;
     QColor waterLabel, labelHalo; // area names: water text, halo behind all area names
     QColor poi, poiSelected;      // POI search pins and their name labels
+    QColor gps;                   // simulated GPS fixes (blurred dots, accuracy circle)
+    QColor position;              // the user's own location (map.position): dot + accuracy circle
 };
 // Cartographic colors are independent of the purple application chrome.
 MapColors mapColors(bool dark);

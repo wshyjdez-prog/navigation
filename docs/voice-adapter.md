@@ -70,6 +70,8 @@ Qt 侧 `VoiceService` 在分发线程上只复制数据，再用 `QMetaObject::i
 | 识别“开始导航/重新规划/导航到某地/放大缩小” | 发信号交给应用层，桥接不越权构造规划请求 |
 | 识别“还有多远” | 读 `snapshot().remainingDistanceM/DurationSec` 回答 |
 
+**地图页模拟导航的引导播报（2026-12-02）**：应用内尚无 `NavigationController` 实例，地图页导航由 `SimulatedDrive` 驱动，其引导播报不经 `guidanceUpdated`，而是由 `src/app/guidance/`（`RouteGuidance` 生成机动点与限速区间，`GuidanceAnnouncer` 按匹配位置调度，`DEC-20261202-1-guidance-maneuver-01` 方案 B）产生句子，经 `SimulatedDrive::announcement` → `MainWindow` → `VoiceNavigationBridge::announce()` 送入本适配器（受“关闭语音播报”控制，紧急句打断）。规则见 design.md“导航语音引导（v1.6）”。
+
 指令解析容忍识别结果中的分词空格、标点、繁体字，以及“请/帮我/我想”等口语前缀；顺序从具体到一般（“关闭语音播报”不会被当成“停止导航”）。
 
 ## 6. 麦克风/定位权限与分发声明

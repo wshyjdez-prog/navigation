@@ -100,13 +100,22 @@ if(P1_ALGORITHMS_BUILD_QT_ADAPTER)
 endif()
 
 if(P1_ALGORITHMS_BUILD_FMM_ADAPTER)
+    # Route deviation/along-route distance: Boost.Geometry R*-tree over the
+    # route segments + closest_points (DEC-20261201-1-route-progress-01).
+    find_package(Boost 1.74 REQUIRED)
+    add_library(p1_algorithms_progress STATIC
+        progress/RouteProgress.cpp progress/RouteProgress.h progress/SegmentProjection.h
+        progress/RouteSnapPrior.cpp progress/RouteSnapPrior.h)
+    target_compile_features(p1_algorithms_progress PUBLIC cxx_std_17)
+    target_include_directories(p1_algorithms_progress PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(p1_algorithms_progress PUBLIC p1_algorithms_model PRIVATE Boost::headers)
     add_library(p1_algorithms_fmm STATIC
         fmm/FmmClient.cpp fmm/FmmClient.h qt/FmmMapMatcher.cpp qt/FmmMapMatcher.h)
     set_target_properties(p1_algorithms_fmm PROPERTIES AUTOMOC ON CXX_EXTENSIONS OFF)
     target_compile_features(p1_algorithms_fmm PUBLIC cxx_std_17)
     target_include_directories(p1_algorithms_fmm PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(p1_algorithms_fmm PUBLIC
-        ${member3_contracts_target} p1_algorithms_model Qt6::Core PRIVATE Qt6::Concurrent)
+        ${member3_contracts_target} p1_algorithms_model p1_algorithms_progress Qt6::Core PRIVATE Qt6::Concurrent)
     if(BUILD_TESTING)
         find_package(Qt6 6.4.2 EXACT REQUIRED COMPONENTS Test)
         # This helper tests subprocess scheduling only, NEVER HMM correctness.

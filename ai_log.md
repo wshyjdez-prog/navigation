@@ -33,10 +33,24 @@
 | 27 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 桌面对话、本机代码编辑、统一基线 Ubuntu 24.04.5 虚拟机内构建/CTest、两种组合与旧实现在湖北数据上实测 | 路网建模改用开源算法：Boost.Graph CSR + Boost.Geometry R*-tree/投影，选 A 并清理 B |
 | 28 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 桌面对话、本机代码编辑、编译外部 FMM 19ef34e、统一基线 Ubuntu 24.04.5 虚拟机内构建/CTest、湖北真实数据匹配实测 | 地图右键设为轨迹点、导出轨迹点、进行地图匹配 |
 | 29 | 4 | WorkBuddy 桌面应用 | GLM-5.3-Flash | Agent 模式对话、代码/测试编写、VirtualBox SSH 驱动虚拟机 git/CMake/Ninja/CTest | 第三次作业：导航状态机五态转换、偏航去抖、重算去重、GeoClue2 定位适配与全量验证；12-01 基于新 main 复验 |
-| 30 | 4 | WorkBuddy 桌面应用 | GLM-5.3-Flash | Agent 模式对话、第三方分析逐条源码核对、git 凭据/REST API 开 PR 并合并、VirtualBox GUI/SSH 驱动虚拟机（GDM 自动登录、抓屏）与构建/CTest | 第三次作业 PR #18 合入 main；核对第三方分析 8 条；虚拟机图形会话黑屏修复；GeoClue2 三处解析缺陷修复 |
-| 31 | 4 | WorkBuddy 桌面应用 | GLM-5.3 | Agent 模式对话、开源算法适用性梳理、代码与测试实现、git/REST API 开 PR 并合并、SSH 驱动虚拟机构建/CTest | 转向引导生成（GuidanceGenerator/GuidanceRoutePlanner/折线重载，DEC-20261202-4-guidance-01）；PR #22 合入 main |
-| 32 | 4 | WorkBuddy 桌面应用 | GLM-5.3 | Agent 模式对话、第三方分析逐条源码核对、代码修复与测试、SSH 驱动虚拟机构建/CTest | 第三方核对四项修复（usePlanner 替换语义/短段真并段/折线一次性注入/轨迹弧长与帧字段）；记录补录（阈值确认原文、X06 DEC、我的理解格式） |
-| 33 | 4 | WorkBuddy 桌面应用 | GLM-5.3 | Agent 模式对话、第三方分析核对、VM 复测与基准运行、git/REST API 开 PR 并合并 | 三项修复：进度表 12-02 更新、Navit 报告原始数据落盘与基线自洽（d1e4f80 复测）、route-bench 分支入库（PR #26，DEC-20261202-4-route-bench-01） |
+| 30 | 3 | Codex 桌面应用 | 具体模型及应用版本未记录 | 本机代码编辑、VirtualBox Ubuntu 构建与 CTest | 连续 FMM 匹配、偏航重算、后台错误恢复 |
+| 31 | 3 | Codex 桌面应用 | 具体模型及应用版本未记录 | 本机代码编辑、VirtualBox Ubuntu 构建与 CTest | 第三次作业独立审核后的正确性修复 |
+| 32 | 5 | Codex 桌面应用 | 具体模型及应用版本未记录 | 桌面对话、基于最新 main 重新适配、开源算法替换、代码审阅 | 第二次/第三次开源算法审查；模拟导航改用 Boost.Geometry Vincenty，并保留 3 号 Boost.Graph A*/FMM |
+| 33 | 2 | DeepSeek Harness（Web GUI） | deepseek-flash；应用版本未记录 | 桌面对话、本机代码编辑、Windows Qt 6.11/MinGW 预检构建与 CTest、`cmake --install` 分发验证 | 第三次作业 StorageAdapter：SQLite 用户数据、离线包格式/安装/校验/随应用分发、CLI 与 Qt Test |
+| 34 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 桌面对话、本机代码编辑、本机 Ubuntu 24.04.5 构建/CTest/基准（含真实 FMM） | 第三次作业对外接口相关手写算法开源化：偏航几何 Boost.Geometry R*-tree、导航状态机 Boost.MSM、GeoProjector Boost.Geometry srs、离线包安装 libarchive |
+| 35 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 桌面对话、本机代码编辑、本机 Ubuntu 24.04.5 构建/CTest/基准 | 地图“导航”按钮、GPS 漂移模拟点（Gauss-Markov + 多路径）与拖动当前位置图标沿路线行进 |
+| 36 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 桌面对话、本机代码编辑、本机 Ubuntu 24.04.5 构建/CTest、真实 FMM 全链路测试 | 模拟导航改为“真值 → 模拟 GPS → 连续 FMM 匹配 → 偏航重算”，拖动真实位置可离开道路 |
+| 37 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 桌面对话、本机代码编辑、A/B 方案对比（合成 + 武汉/新加坡真实路网）、本机 Ubuntu 24.04.5 构建/CTest/真实 FMM 全链路 | 导航语音引导：转弯前后、即将到达、行车模式限速、偏航播报；转弯识别选定方案 B |
+| 38 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 截图诊断、临时诊断日志、UBODT 阈值实测、本机代码编辑、真实湖北/新加坡路网 + FMM 验收 | 修复偏离路线后不重算的三个原因：找不到 FMM、重算起点、连续匹配 UBODT 过大（修改 3 号实现）；偏航与限速提示去重 |
+| 39 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 桌面对话、只读查看本机导入缓存诊断、本机代码编辑、本机 Ubuntu 24.04.5 构建/CTest、真实新加坡/湖北缓存只读实测 | 默认工作区域按道路实际分布取中心，修复新加坡数据加载后“区域内没有道路” |
+| 40 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 截图诊断、阅读 FMM 19ef34e 源码、本机代码编辑、新加坡真实路网 A/B 试验（5752 点）、本机 Ubuntu 24.04.5 构建/CTest/真实 FMM 全链路 | 连续地图匹配高密度路网错路：选定方案 B（自适应 gps_error + 48 候选 + 路线先验/航向/滞回稳定层），修改 3 号实现 |
+| 41 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 本机代码编辑、gdbus/Python 只读探测本机 GeoClue2、本机 Ubuntu 24.04.5 构建/CTest/真实 FMM 与真实 GeoClue2 测试、离屏截图 | 地图页接入真实定位（GeoClue2）；修正 4 号适配器永远超时的会话判定缺陷 |
+| 42 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 本机代码编辑、本机 Ubuntu 24.04.5 构建/CTest、离屏截图、真实网络 IP 定位核查（不记录坐标） | 地图右下角“定位到我的位置”：GeoClue2 优先、IP 定位兜底 |
+| 43 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 截图诊断、临时复现程序（新加坡 CBD、慢速 FMM 包装）、本机代码编辑、本机 Ubuntu 24.04.5 构建/CTest/真实 FMM | 修复 FMM 慢于定位间隔时车辆图标不出现（修改 3 号连续导航，新增显示通道）；定位位置改用蓝色位置图标 |
+| 44 | 4 | WorkBuddy 桌面应用 | GLM-5.3-Flash | Agent 模式对话、第三方分析逐条源码核对、git 凭据/REST API 开 PR 并合并、VirtualBox GUI/SSH 驱动虚拟机（GDM 自动登录、抓屏）与构建/CTest | 第三次作业 PR #18 合入 main；核对第三方分析 8 条；虚拟机图形会话黑屏修复；GeoClue2 三处解析缺陷修复 |
+| 45 | 4 | WorkBuddy 桌面应用 | GLM-5.3 | Agent 模式对话、开源算法适用性梳理、代码与测试实现、git/REST API 开 PR 并合并、SSH 驱动虚拟机构建/CTest | 转向引导生成（GuidanceGenerator/GuidanceRoutePlanner/折线重载，DEC-20261202-4-guidance-01）；PR #22 合入 main |
+| 46 | 4 | WorkBuddy 桌面应用 | GLM-5.3 | Agent 模式对话、第三方分析逐条源码核对、代码修复与测试、SSH 驱动虚拟机构建/CTest | 第三方核对四项修复（usePlanner 替换语义/短段真并段/折线一次性注入/轨迹弧长与帧字段）；记录补录（阈值确认原文、X06 DEC、我的理解格式） |
+| 47 | 4 | WorkBuddy 桌面应用 | GLM-5.3 | Agent 模式对话、第三方分析核对、VM 复测与基准运行、git/REST API 开 PR 并合并 | 三项修复：进度表 12-02 更新、Navit 报告原始数据落盘与基线自洽（d1e4f80 复测）、route-bench 分支入库（PR #26，DEC-20261202-4-route-bench-01） |
 
 ## 1. AI使用详情
 
@@ -1657,9 +1671,465 @@ AI回答：
 >
 > 已知缺口（如实）：GeoClue2 真实取位在无 GPS 的虚拟机不可达，仅验证失败路径（Unavailable/PermissionDenied），真实定位属第 4 次真机联调；1 号语音桥接尚未接入本状态机实测。
 
-### 对话 30：PR 合入、第三方分析核对与 GeoClue2 解析缺陷修复
 
-对话编号：30（4 号；记录 ID：`20261201-member4-geoclue2-fix-01`）
+### 对话 30：连续匹配、偏航重算和后台恢复
+
+对话编号：30（组员 3；原分支编号 26）
+
+日期：2026-11-23
+
+场景：第三次作业，复用既有算法，在真实应用工作流内接入持续定位和重算。
+
+工具：(Trae/CodeBuddy/deepseek/codex等) Codex 桌面应用
+
+提示词：(原文照抄，不要概括)
+
+> 本轮正式进入第三次作业开发。请完成核心算法在持续导航场景中的集成、测试和必要修复。
+>
+> 第三号组员本次必须实现：
+>
+> 1. 连续地图匹配。
+> 2. 偏航后的路径重算支持。
+> 3. 后台计算错误恢复。
+
+AI回答：(关键片段)
+
+> 补充测试通过了后端缺失、UBODT 失效、超时和取消后的恢复。审查时还发现，过期且格式错误的定位可能清掉当前匹配状态；现在会先丢弃过期序号，并加入了回归用例。最终干净构建正在验证这版源码。
+
+我的理解：(用户自己写) 待用户自己填写
+
+是否采用，以及原因：已按要求接入实际工作流并完成模拟 GPS 与真实后端验证，待独立审核。
+
+对本组的实际价值：连续匹配、原目的地重算和后台失败恢复共用既有接口与单会话路网资源。Ubuntu 根 CTest 22/22、独立算法 5/5、新增测试入口 2/2；真实定位数据及性能对标待补。
+
+### 对话 31：第三次作业正确性修复与验收
+
+对话编号：31（组员 3；原分支编号 27）
+
+日期：2026-11-23
+
+场景：第三次作业独立审核后的实际复现、局部修复和 Ubuntu 验收。以下引文节选实施与验收要求。
+
+工具：(Trae/CodeBuddy/deepseek/codex等) Codex 桌面应用
+
+提示词：(原文照抄，不要概括)
+
+> **A. 候选路线接入**
+>
+> 在现有有向路线结果中保留有界前缀，允许车辆从首边内部或已经驶入的后续正向边接入候选路线。
+>
+> 结合有效匹配点、有向边身份、投影进度、时间和距离限制，确认新路线仍适用后裁剪已驶过的部分。
+>
+> 必须覆盖审核方的两个反例：
+>
+> - 100 m 单向边，车辆停在距起点 40 m 处。
+> - 连续 10 m 短边，车辆以 1 Hz、每秒 10 m 的速度前进，A* 耗时 1.3 秒。
+>
+> 同时保留反向、回到原路线、过期候选和旧会话的拒收条件。
+>
+> **B. 资源完整性校验**
+>
+> 取消每次校验超过 5 秒便从头重新开始的死循环设计。
+>
+> 选择最简单的有界完成机制，允许正常但耗时 6 秒的完整校验最终结束。
+>
+> 对持续异常设置明确的总预算和可恢复错误。已确认损坏的资源不得继续使用。
+>
+> 保持既有资源代次、有限重建、结构检查、业务与健康结果分流机制。
+>
+> 必须同时测试健康文件与损坏文件各需 6 秒校验的情形。
+>
+> **实施和验收要求**
+>
+> 1. 保留原始 FAIL 代码的动态复现证据。
+> 2. 实施 V2 已确认规则和本轮两项修订。
+> 3. 为每个新反例增加自动化回归测试。
+> 4. 在 Ubuntu 24.04 实际执行新增测试、根工程 CTest、独立算法测试和真实 FMM 集成测试。
+> 5. 保留原有 A*/HMM，不进行大规模重构。
+> 6. 遇到与原设计不同的实际运行情况，允许基于证据做局部调整。
+
+AI回答：(关键片段)
+
+> 旧版在 Ubuntu 上复现了两项 FAIL：匹配回流是 10、11、13，随后却用尚未匹配的 14 发起重算；删除 DBF 后，真实 FMM 继续收到同一个坏目录。
+
+我的理解：(用户自己写) 待用户自己填写
+
+是否采用，以及原因：将修复落实到既有算法工作流，最终独立审核为 PASS WITH NOTES。
+
+对本组的实际价值：补齐定位积压、有向候选裁剪及 FMM 资源退役的真实工作流回归。最终增量将进入候选起点前的有效有向尾段纳入路线。Ubuntu 根 CTest 23/23、独立算法 5/5、连续导航 CTest 3/3，官方三条真实 FMM 样例通过。正式接口与 A*/HMM 核心保持原状。
+
+
+### 对话 32：第二次与第三次开源算法审查
+
+对话编号：32（组员 5；原分支编号 29；记录 ID：`20261128-member5-open-source-review-01`）
+
+日期：2026-11-28（Asia/Shanghai）。
+
+场景：基于队友最新 `main/3d2b513` 检查第二次、第三次作业是否真正使用开源实现，并把第三次模拟导航中由 AI 手写的经纬度距离与插值换成开源算法。保留队友新增的 Boost 路网、轨迹点和 FMM 匹配代码。
+
+工具：Codex 桌面应用；模型与应用版本未记录。
+
+提示词：
+
+```text
+第二次第三次用了开源算法吗，没用要重新写了，换上开源算法
+```
+
+AI回答（关键片段）：
+
+> 第二次作业已经使用 Qt QPainter（开源图形框架）和 3 号的 Boost.Graph A*；第三次的路线插值仍是我们自己写的。为了满足“不能用 AI 自写算法替代开源实现”的要求，我会把距离、沿路线定位和航向计算改为项目已依赖的开源 Boost.Geometry。
+
+我的理解：待用户自己填写。
+
+是否采用，以及原因：已采用并基于最新 `main` 重写；采用原因待用户自己填写。
+
+对本组的实际价值：`NavigationSimulation` 的球面距离、沿线位置和方位角改由 Boost.Geometry 1.83 的 geographic Vincenty 策略计算，删除手写 `111195.08 m/度` 近似与线性插值；路线仍来自 3 号 Boost.Graph A*，地图匹配仍来自 3 号 FMM/HMM。新增球面路线长度测试并保留暂停/倍速/到达测试。限制：需要统一 Ubuntu / Boost 1.83 环境重新编译确认；4 号真实导航状态机仍未完成。
+
+
+### 对话 33：第三次作业 StorageAdapter（SQLite + 离线包随应用分发）
+
+对话编号：33（组员 2；原提交编号 27；记录 ID：`20261201-member2-storage-adapter-01`）
+
+日期：2026-12-01（Asia/Shanghai）。
+
+场景：组员 2 完成第三次作业本人部分，明确只做 StorageAdapter（SQLite + 本地文件系统、离线资源读写、离线包随应用打包分发），不开发语音/定位/导航 UI/偏航/状态机/模拟导航；G7/X07 下载协议未确认。
+
+工具：DeepSeek Harness（Web GUI）；模型 deepseek-flash；应用版本未记录。使用方式：本机代码编辑、Windows Qt 6.11/MinGW 预检构建与 CTest、`cmake --install` 前缀验证、CLI 冒烟。
+
+提示词：
+
+```text
+当前工作目录：D:\Navigation\example\share_for_ubuntu
+工作区内容：navit文件夹（开源参考，禁止修改）、navigation文件夹（目标项目，仅在此修改代码）、test.osmx数据文件
+项目固定运行环境：Ubuntu 24.04 (noble) x86_64，gcc/g++-13.3.0，cmake 3.28.3，Qt 6.4.2
+我是2号组员，只需要完成我的任务，不用管其他组员的部分                                                                            【本次开发任务】 实现 StorageAdapter 存储适配层                                                                                              1. 底层存储介质：SQLite数据库 + 本地文件系统                                                                                                       2. 功能范围：离线资源的读写管理；离线数据包跟随应用打包、分发                                                                             3. 开发边界：只完成StorageAdapter模块，不开发语音、定位、导航UI、偏航重算、导航状态机、模拟导航等其他模块                                                                                                                                     【交付要求】 在navigation目录下输出可编译集成的StorageAdapter源码，适配本项目CMake构建体系，可在指定Ubuntu环境正常编译；支持离线数据包随程序打包分发，封装好离线资源读取、写入接口。
+```
+
+AI回答：
+
+> 新增 StorageAdapter 存储 PAL：`p1_storage`（SQLite 用户偏好/收藏/历史 + 本地文件系统离线包）、公共契约 `StorageAdapter.h`/`StorageTypes.h`、`p1-storage-cli`、`p1-storage-tests`；离线包为目录 + `manifest.json`（`p1-offline-package/1`，逐文件长度/SHA-256），安装走暂存目录 + 原子改名，示例 `demo-basemap` 随 `cmake --install` 安装到 `share/p1-navigation/offline`。
+
+> 本机 Windows/Qt 6.11 预检：clean build 退出码 0、`-Wall -Wextra -Wpedantic` 0 warning；`p1-storage-tests` 20 passed / 0 failed / 0 skipped，CTest 1/1；安装后 CLI 能从 `share` 发现并校验 `demo-basemap`。
+
+> 限制：统一 Ubuntu 24.04 / Qt 6.4.2 构建与 CTest **未执行**；真实 `test.osmx` 只做了打包/校验/安装冒烟（未与 `OsmxParser` 消费联调、大包未提交）；G7/X07 下载/增量更新协议未确认，本模块不替代它。
+
+我的理解：待用户自己填写。
+
+是否采用，以及原因：已实现于本机工作区（未提交/未推送）；采用原因待用户自己填写。统一 Ubuntu 环境未验证，不能据此标“已完成”。
+
+对本组的实际价值：交付可编译集成的 StorageAdapter 源码与 CMake 目标，封装离线资源读取（`readResource()`/`resourcePath()`）、安装/替换/删除/校验（SHA-256 + 原子发布）与用户偏好/收藏/历史 SQLite CRUD；提供建包/诊断 CLI 和 `cmake --install` 分发规则，示例包可直接演示“随程序打包分发”；18 个测试槽（Qt Test 统计 20 passed，含 init/cleanup）覆盖非法清单、路径穿越、篡改、取消、覆盖、只读 bundled 包、损坏数据库和多线程访问。本机 Qt 6.11 预检 0 warning，统一 Ubuntu/Qt 6.4.2 构建、真实 `test.osmx` 消费联调、RSS/磁盘/延迟测量和 G7 协议仍未完成；Navit 对标 `NAVIT-20261201-2-storage-adapter-01` 受阻（未测）。
+
+
+### 对话 34：第三次作业对外接口相关算法开源化
+
+对话编号：34（组员 1；记录 ID：20261201-member1-open-source-swap-01）
+
+日期：2026-12-01（Asia/Shanghai）。
+
+场景：第三次作业五人合并后，组员 1 要求把涉及对外接口、且原为组员手写的算法换成开源实现。AI 先盘点各模块，组员 1 选定 3 号偏航/沿线距离、4 号导航状态机、4 号 GeoProjector、2 号离线包四项；按 AGENTS 第 7 节每项两种组合试验、实测后由组员 1 各选一种，清理未选代码并复验。属于跨模块修改（主责 2、3、4 号）。
+
+工具：Claude Code（Claude 桌面应用 Code 标签页）；模型 Claude Opus 5.5（claude-opus-5-5）；应用版本未记录。
+
+提示词：
+
+```text
+对第三次作业进行集成，若是涉及对外接口的部分并且其他组员又没有使用其他组或开源算法的情况，就将相应模块换成开源算法实现。
+```
+
+AI回答：
+
+> A results: both match the original hand-written function within 3e-13 m, with no mismatches. On a 20,000-vertex route, A2 (R*-tree) answers a query in a median 1.8 µs versus 220 µs for A1 (linear scan).
+
+> Both backends match the original debounce on all 2,000,000 samples (0 mismatches). MSM costs about 4 ns per event and Statechart about 15 ns.
+
+> D is blocked: the two packages aren't installed.
+
+> Results: D1 costs about the same as 2号's original (install +1–5%). D2 is about 1.6–2× slower and uses twice the disk, because it keeps a repository copy plus a checkout.
+
+我的理解：待用户自己填写。
+
+是否采用，以及原因：组员 1 选定 A2、B1、C1，并在安装 `libarchive-dev`/`libostree-dev` 后选定 D1；均已实现于本机工作区（分支 `codex/member-1/assignment3-open-source`，未提交）；采用原因待用户自己填写。
+
+对本组的实际价值：3 号偏航距离/沿线里程改由 Boost.Geometry R*-tree + `closest_points` 计算，4 号导航五态与偏航去抖改由 Boost.MSM 转换表驱动，4 号 `GeoProjector` 改由 Boost.Geometry srs 横轴墨卡托实现并与 RoadModel 统一，2 号离线包安装暂存改由 libarchive 安全写入（不替代 G7/X07，新增 `libarchive-dev`）；公共契约、阈值与事件语义不变，结果与原实现一致（偏航 0 不一致、去抖 200 万帧 0 差异、投影往返 ≤4e-9 m、存储测试 19/1 跳过，安装耗时 +1–5%）。验证：最终版本根 CTest 29/29 连续 2 次（此前一次 `voice-bridge` 超时类失败原因未确认），真实 FMM 等 23/23，Debug 导航 5/5。详见 `DEC-20261201-1-route-progress-01`、`DEC-20261201-1-nav-fsm-01`、`DEC-20261201-1-geo-projector-01`、`DEC-20261201-1-offline-package-01`、`NAVIT-20261201-1-open-source-swap-01`。需 2、3、4 号评审。
+
+### 对话 35：地图“导航”按钮、GPS 漂移模拟点与拖动行进
+
+对话编号：35（组员 1；记录 ID：20261202-member1-sim-gps-drift-01）
+
+日期：2026-12-02（Asia/Shanghai）。
+
+场景：组员 1 先询问在电脑上如何模拟导航及真实 GPS 漂移，AI 给出分层方案；随后组员 1 要求在地图界面实现“导航”按钮、导航中动态显示模糊的 GPS 模拟点，以及拖动当前位置图标模拟行进。属于跨模块修改（地图交互主责 5，模拟定位主责 4）。
+
+工具：Claude Code（Claude 桌面应用 Code 标签页）；模型 Claude Opus 5.5（claude-opus-5-5）；应用版本未记录。
+
+提示词：
+
+```text
+这样实现：在地图界面添加一个导航的按钮，确定起点和终点后点击导航，开始模拟导航，导航过程中随着位置的变化在周围动态显示出不太清晰的GPS点模拟点来表示真实的导航情况。同时增加一功能：支持在导航时通过鼠标拖动当前位置的图标来模拟行进。
+```
+
+AI回答：
+
+> 误差由三部分叠加：慢漂移（一阶 Gauss-Markov）、高频抖动、多路径跳点；报告精度与真实误差相关但不相等。米到经纬度的偏移由 Boost.Geometry 的 Vincenty 正解完成。
+
+> 按住当前位置标记拖动时不平移地图：标记吸附到路线上离鼠标最近的点，自动前进暂停，松开后恢复原播放状态；拖到终点即到达，从终点拖回则恢复为暂停中的导航。
+
+我的理解：待用户自己填写。
+
+是否采用，以及原因：已实现并提交到分支 `codex/member-1/assignment3-open-source`（未推送）；采用原因待用户自己填写。
+
+对本组的实际价值：桌面环境下可演示接近真实的定位表现（慢漂移、抖动、跳点、静止漂移），并可手动拖动车辆检查剩余距离、转向提示与到达逻辑；漂移模型 `GpsDriftModel` 放在 `src/navigation/`，4 号可复用生成带噪轨迹。验证：`navigation-simulation` 11/11、新 UI 用例 `mapNavigateGpsAndDrag` 通过、根 CTest 29/29，构建 0 警告；漂移模型单点中位 326 ns。GPS 图层绘制开销、拖动延迟和 Navit 对标未测（`NAVIT-20261202-1-sim-gps-drift-01`）。需 4、5 号评审。
+
+### 对话 36：模拟导航改为模拟 GPS → 地图匹配，拖动可离开道路模拟偏航
+
+对话编号：36（组员 1；记录 ID：20261202-member1-sim-drive-fmm-01；关联对话 35）
+
+日期：2026-12-02（Asia/Shanghai）。
+
+场景：对话 35 的模拟导航中车辆位置直接取路线真值，GPS 点只用于显示。组员 1 询问后要求改为由 GPS 点经地图匹配决定位置，拖动也可离开道路以模拟偏航与重新定位。属于跨模块修改（地图交互主责 5，模拟定位/导航主责 4，FMM 与重算主责 3），未修改 3/4 号连续导航代码。
+
+工具：Claude Code（Claude 桌面应用 Code 标签页）；模型 Claude Opus 5.5（claude-opus-5-5）；应用版本未记录。
+
+提示词：
+
+```text
+我需要的是先根据路线生成模拟GPS点，然后根据这些GPS点进行地图匹配来模拟真实的导航效果。同时，更改鼠标拖动的效果，不要让鼠标只能在路经上拖动，而是可以随处移动来模拟偏航并重新定位的效果。鼠标的拖动重定位也要呈现先模拟GPS点再地图匹配的过程。
+```
+
+AI回答：
+
+> 真值（沿路线行驶或被鼠标拖到任意位置）每个模拟秒交给 SimulatedGpsLocationSource，加上漂移后发出 PositionSample；样本经 NavigationWorkflow::startNavigation() 进入既有的连续导航：16 点窗口 FMM/HMM 匹配 → 偏离路线 > 15 m 且持续 ≥ 3 s → 从匹配点重算 → 发布新路线；地图上的车辆图标与仪表盘只使用 FMM 匹配后的位置。
+
+> 拖动是瞬移，窗口里仍有旧路线上的点，HMM 会把第一批新点匹配到最近可达的节点（实测约 48 m）……属于 FMM/HMM 的拓扑约束，不是本次代码缺陷。
+
+我的理解：待用户自己填写。
+
+是否采用，以及原因：已实现并提交到分支 `codex/member-1/assignment3-open-source`（未推送）；采用原因待用户自己填写。
+
+对本组的实际价值：电脑上可以完整演示“带误差的定位 → 地图匹配 → 偏航判定 → 重新规划 → 到达”，并用鼠标随时制造偏航；新增的 `SimulatedGpsLocationSource` 遵守 `LocationSource` 契约，4 号可直接用于状态机或 G6 联调前的本地验证（仍为 Mock，不作验收证据）。验证：`navigation-simulation` 12/12、`mapNavigateGpsAndDrag` 通过、根 CTest 29/29、带真实 FMM 的 `p1-live-navigation-tests` 32/32；全链路首个匹配约 30 ms/点，拖离后 4 模拟秒发布新路线。交互延迟与 Navit 对标未测（`NAVIT-20261202-1-sim-drive-fmm-01`）。需 3、4、5 号评审。
+
+### 对话 37：导航语音引导（转弯前后、即将到达、行车模式限速）
+
+对话编号：37（组员 1；记录 ID：20261202-member1-voice-guidance-01；关联对话 35、36）
+
+日期：2026-12-02（Asia/Shanghai）。
+
+场景：地图页模拟导航（对话 35、36）尚无语音播报，原语音桥只接应用中未创建的 `NavigationController`。组员 1 要求增加转弯前后提醒、终点前提醒与行车模式限速播报。转弯识别属关键算法，按 AGENTS 第 7 节展示 A/B/C 与忽略选项，组员选 A、B 试验，实测后最终选 B。
+
+工具：Claude Code（Claude 桌面应用 Code 标签页）；模型 Claude Opus 5.5（claude-opus-5-5）；应用版本未记录。
+
+提示词：
+
+```text
+对语音播报进行更改，比如在转弯前提醒怎么转、转弯后提醒前行多少米后怎么转、在终点前播报即将到达终点、在行车模式下若有限速路段，还要播报前方路段限速多少等。
+```
+
+AI回答：
+
+> A 在真实道路上有 19–30% 的转弯提示落在根本没有岔路的弯道上，开车时会被频繁误播打扰；B 虽然比 A 慢，但每条路线也不到 1 ms，而且只在开始导航和重新规划时各算一次。
+
+> 开始导航，全程600米，沿当前道路行驶600米后到达目的地 / 您已偏离路线，正在重新规划 / 已为您重新规划路线，全程650米 / 前方140米右转 / 前方路口右转 / 沿当前道路行驶400米后到达目的地 / 即将到达目的地 / 您已到达目的地，本次导航结束
+
+我的理解：待用户自己填写。
+
+是否采用，以及原因：组员 1 试验选择原文“B 路网拓扑+转角（推荐）,A 纯几何转角”，最终选择原文“选 B”；方案 B 已实现于本机工作区（分支 `codex/member-1/assignment3-open-source`，未提交），A 与试验代码已清理；采用原因待用户自己填写。
+
+对本组的实际价值：地图页模拟导航第一次有了完整的中文语音引导，转向卡与播报同源；限速取自 OSM `maxspeed`，不推测。转弯识别经可复现的对比选定（合成精确率 1.00 对 0.18，真实路网误播率 0.3–3% 对 19–30%），原始数据保存在 `docs/benchmarks/trials/DEC-20261202-1-guidance-maneuver-01/`。验证：`navigation-guidance` 新增、根 CTest 30/30、真实 FMM 全链路 32/32，经真实 Piper 写 WAV 确认播报到达语音适配器；本机无声卡未试听，Navit 对标受阻（`NAVIT-20261202-1-voice-guidance-01`）。需 4、5 号评审。
+
+### 对话 38：地图页导航找不到 FMM，偏航后导航失效
+
+对话编号：38（组员 1；记录 ID：20261202-member1-fmm-lookup-01；关联对话 36、37）
+
+日期：2026-12-02（Asia/Shanghai）。
+
+场景：组员 1 在应用中拖动位置偏离路线后，状态栏显示“FMM 后端失败 · FMM 或 ubodt_gen 不可用 · 自动恢复次数已用完”。AI 检查运行中进程的环境与查找路径，确认应用从一开始就找不到 FMM，再修复查找与提示，并在真实湖北路网上验证偏航重算。
+
+工具：Claude Code（Claude 桌面应用 Code 标签页）；模型 Claude Opus 5.5（claude-opus-5-5）；应用版本未记录。
+
+提示词：
+
+```text
+我手动让位置点偏离路线后导航规划就失效了，修复这个问题
+```
+
+（附应用截图，未入库。）
+
+AI回答：
+
+> Root cause confirmed: your running app (build/p1-navigation) has no P1_FMM_EXECUTABLE / P1_UBODT_EXECUTABLE in its environment, there's no libexec/ next to it, and FMM isn't on PATH. So the app never found /home/abt/fmm-backend/bin/fmm and failed matching three times. The off-route drag didn't break navigation; nothing was being matched at all.
+
+> The rejection reason is always "当前位置无法正向接入重算路线" ... While you hold the vehicle still, GPS jitter of a few metres pushes the matched point backwards about half the time.
+
+我的理解：待用户自己填写。
+
+是否采用，以及原因：已实现于本机工作区（分支 `codex/member-1/assignment3-open-source`，未提交）；采用原因待用户自己填写。
+
+对本组的实际价值：应用在常规启动方式下也能找到 FMM（CMake `P1_FMM_BACKEND_DIR`），缺失时立即给出可操作的提示；真实湖北路网上首次验证了“拖离路线 → 地图匹配 → 重算 → 沿新路线到达”全流程（UBODT 准备 < 1 s）。同时发现静止车辆偏航后重算约 54 个模拟秒才生效：重算起点取最近节点，而静止时匹配方向在正反两条有向边间翻转，新路线需掉头时被“正向接入”规则拒绝（对话中曾先误判为“后退 > 1 m”门槛，经临时诊断更正）。组员确认“改重算起点”后，新路线改为“当前有向边 + 从其终点出发的 A*”，真实路网重算降到 4 个模拟秒、0 次拒绝；新增的回归用例在旧规则下失败、新规则下通过。需 3 号评审。2026-12-03 组员又反馈（原文：“当我使当前位置点偏离之后一直没有规划出新的路线”，新加坡截图）：实测连续匹配沿用 2000 m UBODT，新加坡上表 975 MB、单点匹配 11 s，结果全部作废；改为连续导航 300 m（实测 300 m 单点 0.39 s，批量仍 2000 m），模拟 GPS 倍速时每真实秒 1 点；新加坡单点匹配 112 ms、拖离后 4 个模拟秒重算并到达。验证：根 CTest 30/30、真实 FMM 32/32、`realDriveReroute` 通过。
+
+### 对话 39：默认工作区域按道路实际分布取中心
+
+对话编号：39（组员 1；记录 ID：20261203-member1-road-center-01）
+
+日期：2026-12-03（Asia/Shanghai）。
+
+场景：组员 1 导入新加坡数据后加载地图报“区域内没有道路”。诊断为文件头范围被远处要素拉大并包含武汉演示点，自动加载落在武汉或海上。组员要求改为按道路实际位置取默认中心。跨模块（数据导入契约属 2 号，地图菜单属 5 号）；不涉及跨组接口与第 7 节关键算法选择。
+
+工具：Claude Code（Claude 桌面应用 Code 标签页）；模型 Claude Opus 5.5（claude-opus-5-5）；应用版本未记录。
+
+提示词：
+
+```text
+让默认中心取自道路实际所在的位置，而不是文件头记录的范围
+```
+
+AI回答：
+
+> 新加坡数据集记录的覆盖范围异常大……这个范围正好把武汉的默认坐标包了进去。
+
+> 新加坡中心 1.34267, 103.82946，1 km 区域 843 条道路。
+
+我的理解：待用户自己填写。
+
+是否采用，以及原因：已实现于本机工作区（未提交）；采用原因待用户自己填写。
+
+对本组的实际价值：新增公共契约 `ImportedDataset::roadCenter()` 与 `NavigationWorkflow::loadNearRoads()`，导入完成和地图菜单的自动加载在候选中心无路时回退到道路分布中心，算法实验页手动中心不变。新增测试 2 项，根 CTest 30/30。限制：未在真实桌面上手动验证；多块分离数据只落在其中一块；Navit 不适用；需 2、5 号评审。
+
+### 对话 40：连续地图匹配在新加坡高密度路网错到平行道路
+
+对话编号：40（组员 1；记录 ID：20261203-member1-map-matching-01）
+
+日期：2026-12-03（Asia/Shanghai）。
+
+场景：组员 1 在新加坡地图页模拟导航中发现匹配轨迹经常落到旁边的道路（附截图）。跨模块修改 3 号地图匹配，影响 4 号偏航判定；按 AGENTS 第 7 节做 A/B 方案试验，记录 `DEC-20261203-1-map-matching-01`；不涉及新的跨组接口选择（沿用开源 FMM）。
+
+工具：Claude Code（Claude 桌面应用 Code 标签页）；模型 Claude Opus 5.5（claude-opus-5-5）；应用版本未记录。
+
+提示词：
+
+```text
+地图匹配模块还是存在问题，在新加坡这种高密度路网的情况下经常会偏移到其他道路中，推荐方案并优化这个模块。
+```
+
+```text
+选 B
+```
+
+AI回答：
+
+> 候选边太少（candidates = 8）……正确的路根本没进候选。GPS 误差参数与实际不符：gpsError = 50 m……相距 15 m 的两条平行路几乎同样“像”。
+
+> 错路率 default / urban / 合计：基线 3.36% / 11.43% / 7.17%；A 6.02% / 16.30% / 11.13%；B 2.52% / 3.75% / 3.13%。
+
+> 清理后复验发现：自适应 σ 为 5 m 时稳定层门限 12.5 m 低于偏航阈值 15 m……稳定层改用 σ ≥ 8 m，复测错路率 2.64%。
+
+我的理解：待用户自己填写。
+
+是否采用，以及原因：已采用方案 B 并实现于本机工作区（未提交）；采用原因待用户自己填写。
+
+对本组的实际价值：新加坡 7 条路线 5752 个模拟定位点错路率 7.17% → 2.64%，截图区域 13.45% → 5.49%，耗时与内存不变；新增 `RouteSnapPrior` 稳定层与自适应 gps_error，公共契约不变。根 CTest 30/30、真实 FMM 35/35、武汉/新加坡真实拖离重算 2/2。限制：模拟漂移非真实 GNSS；多路径跳点仍会短暂错路；Navit 无源码受阻；首次展示的逐路线错路率计算有误，已在决策记录中更正；需 3、4 号评审。
+
+### 对话 41：地图页接入真实定位（GeoClue2）
+
+对话编号：41（组员 1；记录 ID：20261203-member1-real-location-01）
+
+日期：2026-12-03（Asia/Shanghai）。
+
+场景：组员 1 询问项目是否有获取本地位置的功能。AI 查明 4 号 `GeoClue2LocationSource` 已实现但未接入任何页面，地图页只用模拟 GPS；组员要求接入地图页。跨模块（定位适配属 4 号）；不涉及跨组接口与第 7 节算法选择。
+
+工具：Claude Code（Claude 桌面应用 Code 标签页）；模型 Claude Opus 5.5（claude-opus-5-5）；应用版本未记录。
+
+提示词：
+
+```text
+在项目中有获取本地位置吗
+```
+
+```text
+接入地图页
+```
+
+AI回答：
+
+> 有获取本地位置的代码，但应用里还没有用上……应用里没有任何页面创建 `GeoClue2LocationSource`。
+
+> GetClient 回调里先检查 `stillCurrent()`，而它要求 `clientPath_` 非空——`clientPath_` 恰好在检查之后才赋值，所以所有回复都被丢弃、永远不调用 Start。
+
+我的理解：待用户自己填写。
+
+是否采用，以及原因：已实现于本机工作区（未提交）；采用原因待用户自己填写。
+
+对本组的实际价值：地图页可选真实定位，走与模拟相同的匹配/重算/引导链路；修正 4 号适配器从未能取得位置的缺陷（测试 20.7 s → 0.34 s）。新增 2 项测试，根 CTest 30/30、真实 FMM 36/36。限制：本机 GNOME 定位服务关闭，只验证到“定位权限被拒绝”，真实位置、精度未测；需 4 号评审。
+
+### 对话 42：地图右下角“定位到我的位置”
+
+对话编号：42（组员 1；记录 ID：20261203-member1-locate-me-01）
+
+日期：2026-12-03（Asia/Shanghai）。
+
+场景：组员 1 要求在地图右下角加定位按钮，系统无 GPS/定位权限时用 IP 定位。跨模块（定位 4 号、地图 5 号）；不涉及跨组接口与第 7 节算法选择；IP 定位服务选用 ipapi.co / ipinfo.io（可配置替换）。
+
+工具：Claude Code（Claude 桌面应用 Code 标签页）；模型 Claude Opus 5.5（claude-opus-5-5）；应用版本未记录。
+
+提示词：
+
+```text
+在地图界面右下角添加一个图标，点击后定位到当前用户的位置，虚拟机没有GPS权限就使用IP定位
+```
+
+```text
+ip定位默认将中心点设为起点，且不需要范围显示
+```
+
+AI回答：
+
+> 点击后先用系统定位（GeoClue2），被拒、不可用或 12 s 内无位置时改用 IP 定位（ipapi.co，再 ipinfo.io）。
+
+> 本机 GeoClue2 被拒后经 ipapi.co 约 1.08 s 定位成功。
+
+> IP 定位结果直接设为路线起点（A），不画圆点与范围圈；导航进行中只居中、不改起点。
+
+我的理解：待用户自己填写。
+
+是否采用，以及原因：已实现于本机工作区（未提交）；采用原因待用户自己填写。
+
+对本组的实际价值：新增 `app::CurrentLocation` 与地图定位按钮、`map.position` 位置标记；新增测试 3 项（CTest `map-current-location`、`mapLocateMe`），根 CTest 31/31。限制：IP 定位仅城市级；依赖第三方服务与网络；系统定位成功路径未在本机验证。
+
+### 对话 43：车辆图标缺失修复与定位位置图标
+
+对话编号：43（组员 1；记录 ID：20261203-member1-vehicle-icon-01）
+
+日期：2026-12-03（Asia/Shanghai）。
+
+场景：组员 1 在新加坡 CBD 模拟导航中发现有匹配轨迹却没有车辆图标（附截图），并要求定位位置不用起点 A，改用导航位置图标、颜色改蓝。跨模块修改 3 号连续导航（只新增显示通道，不改偏航/重算判定）。
+
+工具：Claude Code（Claude 桌面应用 Code 标签页）；模型 Claude Opus 5.5（claude-opus-5-5）；应用版本未记录。
+
+提示词：
+
+```text
+出现没有地图匹配导航位置图标的bug，修复，并更改定位位置的图标，不是起点A,换成导航位置的那个图标，并将颜色改为蓝色
+```
+
+```text
+修复拖动停住
+```
+
+AI回答：
+
+> 只在结果属于“最新定位点”时更新 `state.match`……FMM 单次耗时超过定位间隔时，每个结果返回时都已有更新的定位点，因此永远不是“最新”。
+
+> 3 号的测试明确要求过期结果不得作为导航匹配发布……改为新增仅供显示的 `displayMatch`。
+
+> 松开后若地图匹配连续 4 次仍判定在路线上（≤ 15 m），车辆回到路线最近点继续行驶。
+
+我的理解：待用户自己填写。
+
+是否采用，以及原因：已实现于本机工作区（未提交）；采用原因待用户自己填写。
+
+对本组的实际价值：修复慢速匹配下车辆图标永不出现的缺陷并加回归测试（修复前失败）；保持 3 号“不发布过期结果”的约定；定位位置图标统一为蓝色位置图标。修复拖动到离路线 20–25 m 处松开后永久停住（回归测试修复前失败）。限制：本机 CBD 正常速度下未复现原截图（以 1.3 s 延迟 FMM 复现）；需 3、4 号评审。
+### 对话 44：PR 合入、第三方分析核对与 GeoClue2 解析缺陷修复
+
+对话编号：44（4 号；合并 main 时由 30 重编号；记录 ID：`20261201-member4-geoclue2-fix-01`）
 
 日期：2026-12-01（Asia/Shanghai）。
 
@@ -1698,9 +2168,9 @@ AI回答（要点）：
 >
 > 已知缺口（如实）：GeoClue2 真实取位路径仍需第 4 次真机联调（QDBusArgument 反序列化分支、Active 状态与真实样本字段均属此范围）；状态机接入 NavigationWorkflow 与 UI 导航控制需 1/5 号协作；偏航判定接 3 号 FMM 匹配待排期。分支已于 2026-12-02 推送 fork 并开 PR #19（见场景 ⑤）。
 
-### 对话 31：开源算法适用性梳理与转向引导生成（方案 B）
+### 对话 45：开源算法适用性梳理与转向引导生成（方案 B）
 
-对话编号：31（4 号；记录 ID：`20261202-member4-guidance-01`）
+对话编号：45（4 号；合并 main 时由 31 重编号；记录 ID：`20261202-member4-guidance-01`）
 
 日期：2026-12-02（Asia/Shanghai）。
 
@@ -1733,13 +2203,13 @@ AI回答（要点）：
 >
 > 已知缺口（如实）：环岛与靠左/靠右车道提示需路网属性输入，折线输入不适用；路线折线由 1 号集成时喂入（`startSimulated` 重载已备接口）；偏离量归 3 号给出（契约第 6.1/第 8 节），4 号不自算，此前"方案 B 自算偏离量"的提案已按契约撤回，改为需求方口径（3 号在 MapMatchResult 补两字段，由组长集成协调）。
 
-### 对话 32：第三方核对四项修复与记录补录
+### 对话 46：第三方核对四项修复与记录补录
 
-对话编号：32（4 号；记录 ID：`20261202-member4-fixes-01`）
+对话编号：46（4 号；合并 main 时由 32 重编号；记录 ID：`20261202-member4-fixes-01`）
 
 日期：2026-12-02（Asia/Shanghai）。
 
-场景：用户提供第三方核对长文（针对 PR #21/#22 新内容：崩溃、短段漏报、陈旧折线、轨迹字段/时间戳/投影、记录缺项），逐条源码核实全部属实后修复。①`usePlanner()` Debug 崩溃（桥"只接一次"断言 × 会话构造已接默认规划器，#20 引入）→ 桥改替换语义；②路口米级短段转向漏报（"并段"注释与实现不符，实为跳顶点）→ 真并段（短段连接顶点归簇）；③引导折线永不清除致重算/新开程错配 → 一次性注入 + 开程前清除；④回放轨迹缺速度/方向、末帧间隔未折算、自写等距圆柱投影 → 弧长/时间戳/字段修复并新增 `SphericalGeometry` 统一入口。另按用户指示补录记录：阈值确认原文"1确认"、X06 第 3 次方案 B 记录（`DEC-20261202-4-x06-01`）、引导 DEC 确认原文"忽略+做 B"、对话 29/30/31"我的理解"移出引用块。
+场景：用户提供第三方核对长文（针对 PR #21/#22 新内容：崩溃、短段漏报、陈旧折线、轨迹字段/时间戳/投影、记录缺项），逐条源码核实全部属实后修复。①`usePlanner()` Debug 崩溃（桥"只接一次"断言 × 会话构造已接默认规划器，#20 引入）→ 桥改替换语义；②路口米级短段转向漏报（"并段"注释与实现不符，实为跳顶点）→ 真并段（短段连接顶点归簇）；③引导折线永不清除致重算/新开程错配 → 一次性注入 + 开程前清除；④回放轨迹缺速度/方向、末帧间隔未折算、自写等距圆柱投影 → 弧长/时间戳/字段修复并新增 `SphericalGeometry` 统一入口。另按用户指示补录记录：阈值确认原文"1确认"、X06 第 3 次方案 B 记录（`DEC-20261202-4-x06-01`）、引导 DEC 确认原文"忽略+做 B"、对话 29/44/45"我的理解"移出引用块。
 
 工具：WorkBuddy 桌面应用（Agent 模式）；Windows 侧 git；SSH 驱动虚拟机（Ubuntu 24.04 / Qt 6.4.2）内 CMake、Ninja、CTest。
 
@@ -1771,9 +2241,9 @@ AI回答（要点）：
 >
 > 已知缺口（如实）：会话接入应用归 1/5 号（`src/app`/`src/ui` 零引用，待联调）；偏离距离来源归 3 号（`MapMatchResult` 两字段，待联调）；真实 A* 接入（`usePlanner` 路径已修复，待 3 号规划器就绪后集成验证）。
 
-### 对话 33：核对三问题修复——进度表更新、Navit 报告原始数据与基线自洽、基准分支入库
+### 对话 47：核对三问题修复——进度表更新、Navit 报告原始数据与基线自洽、基准分支入库
 
-对话编号：33（4 号；记录 ID：`20261202-member4-records-02`）
+对话编号：47（4 号；合并 main 时由 33 重编号；记录 ID：`20261202-member4-records-02`）
 
 日期：2026-12-02（Asia/Shanghai）。
 

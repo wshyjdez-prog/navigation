@@ -1,0 +1,7 @@
+snapbench,thomson-n2s,default,1,segments=170,build_us=10.0,calls=29500,p50_us=0.575,p95_us=0.763
+snapbench,thomson-s2n,default,1,segments=73,build_us=5.6,calls=12000,p50_us=0.467,p95_us=0.631
+snapbench,toapayoh-w2e,default,1,segments=80,build_us=6.0,calls=13800,p50_us=0.458,p95_us=0.621
+snapbench,toapayoh-e2w,default,1,segments=89,build_us=6.5,calls=14100,p50_us=0.504,p95_us=0.689
+snapbench,cbd,default,1,segments=117,build_us=7.4,calls=26400,p50_us=0.528,p95_us=0.707
+snapbench,orchard,default,1,segments=136,build_us=9.0,calls=27500,p50_us=0.527,p95_us=0.724
+snapbench,bedok,default,1,segments=145,build_us=9.2,calls=20500,p50_us=0.552,p95_us=0.731

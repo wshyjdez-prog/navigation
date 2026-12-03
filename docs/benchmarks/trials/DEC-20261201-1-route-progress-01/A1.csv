@@ -1,0 +1,6 @@
+strategy: A1 Boost.Geometry closest_points linear scan
+seed: 20261201
+vertices,queries,build_ms,query_median_us,query_p95_us,throughput_qps,max_abs_diff_distance_m,max_abs_diff_along_m,mismatch
+200,5000,0.0003,2.012,2.235,432346,1.42e-14,2.27e-13,0
+2000,5000,0.0008,21.481,24.757,44569,2.84e-14,1.14e-13,0
+20000,5000,0.0633,219.690,244.815,4436,1.42e-14,1.42e-14,0

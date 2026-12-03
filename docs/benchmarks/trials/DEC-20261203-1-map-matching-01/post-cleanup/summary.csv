@@ -1,0 +1,4 @@
+variant,profile,runs,fixes,matched,unmatched,wrong,wrong_pct,jumps,longest_wrong_s,cross_p95,err_p50,err_p95,false_reroutes,runs_with_false_reroute,match_ms_p50_med
+final,default,14,2876,2860,16,44,1.54,32,5,0.00,3.57,10.61,2,2,259.5
+final,urban,14,2876,2854,22,107,3.75,88,9,0.00,10.16,35.31,8,7,259.8
+final,all,28,5752,5714,38,151,2.64,120,9,0.00,5.39,28.97,10,9,259.8

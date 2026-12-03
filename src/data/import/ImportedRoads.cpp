@@ -31,6 +31,48 @@ std::shared_ptr<const OsmxDataset> ImportedDataset::roadsLayered(const QVector<R
     // Long-route tiers: class filtering keeps density down, so the size cap is higher.
     return load(layers, cancelled, false, 1000000, 2000000, 400000);
 }
+std::optional<QPointF> ImportedDataset::roadCenter(const std::shared_ptr<std::atomic_bool>& cancelled) const {
+    auto check = [&] { if (cancelled && cancelled->load()) throw std::runtime_error("已取消"); };
+    summary(); // rejects unsupported cache versions
+    detail::Db db(path_, true);
+    if (cancelled) sqlite3_progress_handler(db.value, 2000, [](void* p) {
+        return static_cast<std::atomic_bool*>(p)->load() ? 1 : 0;
+    }, cancelled.get());
+    qint64 count = 0;
+    { detail::Statement s(db, "SELECT count(*) FROM roads"); if (s.row()) count = s.integer(0); }
+    if (count <= 0) return std::nullopt;
+    // Per-axis median of road bounding-box centres: robust against a few
+    // far-away ways (ferries, long boundaries) that dominate the header bounds.
+    auto median = [&](const char* sql) {
+        check();
+        detail::Statement s(db, sql); s.integer(1, count / 2);
+        if (!s.row()) throw std::runtime_error("读取道路分布失败");
+        return s.real(0);
+    };
+    const double lat = median("SELECT (min_lat+max_lat)/2 AS c FROM roads ORDER BY c LIMIT 1 OFFSET ?");
+    const double lon = median("SELECT (min_lon+max_lon)/2 AS c FROM roads ORDER BY c LIMIT 1 OFFSET ?");
+    // The median point itself may be water or a field: move it to a node of
+    // the nearest road. Short roads first so the chosen node lies in a dense
+    // part of the network rather than on a long rural link.
+    const double k = std::cos(lat * std::acos(-1.0) / 180.0);
+    const char* order = " ORDER BY ((min_lat+max_lat)/2-?1)*((min_lat+max_lat)/2-?1)"
+                        "+((min_lon+max_lon)/2-?2)*((min_lon+max_lon)/2-?2)*?3*?3 LIMIT 1";
+    for (const char* filter : {"WHERE max_lat-min_lat<=0.01 AND max_lon-min_lon<=0.01", ""}) {
+        check();
+        const QByteArray sql = QByteArray("SELECT coords FROM roads ") + filter + order;
+        detail::Statement s(db, sql.constData());
+        s.real(1, lat); s.real(2, lon); s.real(3, k);
+        if (!s.row()) continue;
+        QVector<QPointF> points; detail::unpack(s.blob(0), points);
+        if (points.isEmpty()) throw std::runtime_error("损坏的道路缓存");
+        const auto nearest = std::min_element(points.cbegin(), points.cend(), [&](const QPointF& a, const QPointF& b) {
+            const auto d = [&](const QPointF& p) { const double dy = p.y() - lat, dx = (p.x() - lon) * k; return dx * dx + dy * dy; };
+            return d(a) < d(b);
+        });
+        return *nearest;
+    }
+    return std::nullopt;
+}
 std::shared_ptr<const OsmxDataset> ImportedDataset::load(const QVector<RoadLayer>& layers,
         const std::shared_ptr<std::atomic_bool>& cancelled, bool allowEmpty, int maxNodes, int maxRefs, int maxWays) const {
     auto check = [&] { if (cancelled && cancelled->load()) throw std::runtime_error("已取消"); };

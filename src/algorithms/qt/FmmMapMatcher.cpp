@@ -4,6 +4,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
+#include <algorithm>
 #include <cmath>
 #include <exception>
 #include <utility>
@@ -19,16 +20,33 @@ bool validWgs84(const contracts::GeoCoordinate& p) {
 struct WorkResult {
     FmmResult batch;
     std::optional<contracts::GeoCoordinate> matched;
+    std::optional<RouteProgress> progress;
+    std::optional<RouteSnapState> snap;
 };
 } // namespace
 
-FmmMapMatcher::FmmMapMatcher(const FmmConfig& config, FmmCoordinateTransform transform,
+FmmWindowParameters adaptiveWindowParameters(const FmmAdaptiveError& a,
+                                             const std::vector<std::optional<double>>& accuracyM) {
+    std::vector<double> known;
+    for (const auto& value : accuracyM)
+        if (value && std::isfinite(*value) && *value > 0) known.push_back(*value);
+    double sigma = a.fallbackM;
+    if (!known.empty()) {
+        const auto middle = known.begin() + std::ptrdiff_t(known.size() / 2);
+        std::nth_element(known.begin(), middle, known.end());
+        sigma = std::clamp(*middle, a.minM, a.maxM);
+    }
+    return {sigma, std::clamp(sigma * a.radiusPerSigma, a.radiusMinM, a.radiusMaxM)};
+}
+
+FmmMapMatcher::FmmMapMatcher(FmmConfig config, FmmCoordinateTransform transform,
                              std::size_t windowSize, QObject* parent)
-    : MapMatcher(parent), config_(std::make_shared<const FmmConfig>(config)), transform_(std::move(transform)),
+    : MapMatcher(parent), config_(std::make_shared<const FmmConfig>(std::move(config))), transform_(std::move(transform)),
       windowSize_(windowSize) {
     // Deep-copy the ID table once. Existing mutable references into the
     // caller's map cannot modify this published config; tasks share it read-only.
     contracts::registerNavigationMetaTypes();
+    if (config_->resources) verified_.start();
 }
 FmmMapMatcher::~FmmMapMatcher() {
     for (auto& entry : pending_) entry.second->store(true);
@@ -48,13 +66,30 @@ void FmmMapMatcher::resetWindow() {
     for (auto& entry : pending_) entry.second->store(true);
     pending_.clear();
     window_.clear();
+    accuracy_.clear();
     routeId_.reset();
     lastSeq_.reset();
     lastDetails_.reset();
+    snapState_ = {};
     // requestId remains monotonic across sessions to exclude late results.
 }
 
+void FmmMapMatcher::setReferenceRoute(
+        QString routeId, std::shared_ptr<const std::vector<model::MetricPoint>> geometry) {
+    if (QThread::currentThread() != thread()) return;
+    resetWindow();
+    referenceId_ = std::move(routeId);
+    referenceGeometry_ = std::move(geometry);
+    referenceIndex_ = referenceGeometry_ ? buildRouteProgressIndex(*referenceGeometry_) : nullptr;
+    snapState_ = {};
+}
+
 std::uint64_t FmmMapMatcher::requestMatch(const contracts::MapMatchRequest& request) {
+    return requestMatch(request, std::nullopt);
+}
+
+std::uint64_t FmmMapMatcher::requestMatch(const contracts::MapMatchRequest& request,
+                                          std::optional<double> horizontalAccuracyM) {
     if (QThread::currentThread() != thread() || request.requestId == 0 ||
         request.requestId <= latestId_ || (lastSeq_ && request.locationSeq <= *lastSeq_) ||
         !validWgs84(request.position) || windowSize_ < 2 || windowSize_ > 256 ||
@@ -63,10 +98,11 @@ std::uint64_t FmmMapMatcher::requestMatch(const contracts::MapMatchRequest& requ
     pending_.clear();
     latestId_ = request.requestId;
     lastSeq_ = request.locationSeq;
-    if (request.routeId != routeId_) window_.clear();
+    if (request.routeId != routeId_) { window_.clear(); accuracy_.clear(); }
     routeId_ = request.routeId;
     window_.push_back(request.position); // duplicate coordinates retained, seq is order
-    if (window_.size() > windowSize_) window_.erase(window_.begin());
+    accuracy_.push_back(horizontalAccuracyM);
+    if (window_.size() > windowSize_) { window_.erase(window_.begin()); accuracy_.erase(accuracy_.begin()); }
     const auto flag = std::make_shared<std::atomic_bool>(false);
     pending_[request.requestId] = flag;
     if (window_.size() < 2) {
@@ -78,21 +114,28 @@ std::uint64_t FmmMapMatcher::requestMatch(const contracts::MapMatchRequest& requ
         waiting.synthetic = config_->units == FmmUnits::SyntheticSampleUnits;
         waiting.inputPointCount = window_.size();
         QTimer::singleShot(0, this, [this, request, waiting, flag] {
-            deliver(request, waiting, {}, flag);
+            deliver(request, waiting, {}, {}, {}, flag);
         });
         return request.requestId;
     }
     const auto config = config_;
+    const FmmAuditRequest audit{knownTimes_,
+        (verified_.isValid() && verified_.elapsed() >= config->auditIntervalMs) ||
+            backendTimeouts_ >= 2 || failedScans_ != 0,
+        !scanSettled_.isValid() || scanSettled_.elapsed() >= 5000, failedScans_ >= 2};
     const auto transform = transform_;
     const auto positions = window_; // immutable copies, no capture of `this` in worker
+    const auto reference = request.routeId == referenceId_ ? referenceIndex_ : nullptr;
+    const auto snapState = routeSnap_ ? std::optional<RouteSnapState>(snapState_) : std::nullopt;
+    const auto window = adaptive_ ? adaptiveWindowParameters(*adaptive_, accuracy_) : FmmWindowParameters{};
     auto* watcher = new QFutureWatcher<WorkResult>(this);
     connect(watcher, &QFutureWatcher<WorkResult>::finished, this,
             [this, watcher, request, flag] {
-        const auto work = watcher->result();
+        auto work = watcher->future().takeResult();
         watcher->deleteLater();
-        deliver(request, work.batch, work.matched, flag);
+        deliver(request, std::move(work.batch), work.matched, work.progress, work.snap, flag);
     });
-    watcher->setFuture(QtConcurrent::run([config, transform, positions, flag] {
+    watcher->setFuture(QtConcurrent::run([config, transform, positions, reference, flag, audit, snapState, window] {
         WorkResult work;
         work.batch.datasetId = config->datasetId;
         work.batch.dataVersion = config->networkVersion;
@@ -110,13 +153,31 @@ std::uint64_t FmmMapMatcher::requestMatch(const contracts::MapMatchRequest& requ
                 }
                 points.push_back(*point);
             }
-            work.batch = runFmm(*config, points, flag);
+            work.batch = runFmm(*config, points, flag, audit, window);
             if (work.batch.status == FmmStatus::Matched) {
-                work.matched = transform.toWgs84(work.batch.projectedPoints.back());
+                auto output = work.batch.projectedPoints.back();
+                std::optional<RouteProgress> snapped;
+                if (snapState && reference && !flag->load()) {
+                    RouteSnapInput in{points.back().x, points.back().y, output.x, output.y, {}, {},
+                                       window.gpsError.value_or(config->gpsError)};
+                    const auto& older = points[points.size() >= 4 ? points.size() - 4 : 0];
+                    in.motionX = points.back().x - older.x;
+                    in.motionY = points.back().y - older.y;
+                    if (const auto decision = applyRouteSnap(*reference, in, *snapState)) {
+                        output = {decision->x, decision->y};
+                        snapped = decision->progress;
+                        work.snap = decision->next;
+                    }
+                }
+                work.matched = transform.toWgs84(output);
                 if (!work.matched || !validWgs84(*work.matched)) {
                     work.matched.reset();
                     work.batch.status = FmmStatus::InvalidOutput;
                     work.batch.message = QStringLiteral("Network to WGS84 transform failed");
+                } else if (snapped) {
+                    work.progress = snapped;
+                } else if (reference && !flag->load()) {
+                    work.progress = measureRouteProgress(*reference, output.x, output.y);
                 }
             }
         } catch (const std::exception& e) {
@@ -134,21 +195,49 @@ std::uint64_t FmmMapMatcher::requestMatch(const contracts::MapMatchRequest& requ
 }
 
 void FmmMapMatcher::deliver(const contracts::MapMatchRequest& request, FmmResult batch,
-        const std::optional<contracts::GeoCoordinate>& matched, const FmmCancellation& flag) {
+        const std::optional<contracts::GeoCoordinate>& matched,
+        const std::optional<RouteProgress>& progress, const std::optional<RouteSnapState>& snap,
+        const FmmCancellation& flag) {
     pending_.erase(request.requestId);
-    if (flag->load() || request.requestId != latestId_) return;
+    QPointer<FmmMapMatcher> guard(this);
+    if (config_->resources) {
+        using Health = FmmResourceReport::Health;
+        const auto& report = batch.resource;
+        if (report.scanned) scanSettled_.start();
+        if (report.health == Health::Verified) {
+            verified_.start();
+            knownTimes_ = report.times;
+            backendTimeouts_ = failedScans_ = 0;
+        }
+        if (report.health == Health::ScanFailed && ++failedScans_ >= 2)
+            batch.message += QStringLiteral(" · 资源核验预算已用完，请停止并重新开始导航");
+        if (report.backendTimeout && backendTimeouts_ < 2) ++backendTimeouts_;
+        else if (!report.backendTimeout && (report.health == Health::Verified ||
+                 (report.health == Health::Unchecked && batch.status != FmmStatus::Cancelled)))
+            backendTimeouts_ = 0;
+        if (report.health != Health::Unchecked) emit resourceChecked(request.requestId, report);
+    }
+    if (!guard) return;
+    if (flag->load() || request.requestId != latestId_ ||
+        batch.resource.health == FmmResourceReport::Health::Corrupt) {
+        emit settled(request.requestId);
+        return;
+    }
+    if (routeSnap_ && snap) snapState_ = *snap;
     lastDetails_ = std::make_shared<const FmmMatchDetails>(
         FmmMatchDetails{request.requestId, request.locationSeq, std::move(batch)});
     contracts::MapMatchResult output;
     output.requestId = request.requestId;
     output.locationSeq = request.locationSeq;
     if (lastDetails_->batch.status == FmmStatus::Matched) output.matched = matched;
-    // No reference route geometry is supplied. Road error/offset MUST NOT be
-    // mislabelled distanceToRouteM / alongRouteDistanceM. Both remain empty.
+    if (output.matched && progress) {
+        output.distanceToRouteM = progress->distanceM;
+        output.alongRouteDistanceM = progress->alongM;
+    }
     const auto delivered = lastDetails_;
-    QPointer<FmmMapMatcher> guard(this);
     emit matchReady(output);
     if (guard && !flag->load() && latestId_ == request.requestId && lastDetails_ == delivered)
         emit detailsReady(request.requestId);
+    if (guard) emit settled(request.requestId);
 }
 } // namespace p1::algorithms

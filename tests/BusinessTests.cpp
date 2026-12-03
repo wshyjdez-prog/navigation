@@ -2,9 +2,15 @@
 #include "app/ImportPage.h"
 #include "app/NavigationWorkflow.h"
 #include "app/RoutingProfile.h"
+#include "ui/map/SimulatedDrive.h"
+#ifdef P1_VOICE_AVAILABLE
+#include "app/voice/VoiceNavigationBridge.h"
+#include "app/voice/VoiceService.h"
+#endif
 #include "data/import/PoiSearch.h"
 #include <QLineEdit>
 #include <QLabel>
+#include <QComboBox>
 #include "data/import/OsmImportParser.h"
 #include "contracts/ImportedDataset.h"
 #include "algorithms/core/BoostAStar.h"
@@ -21,6 +27,7 @@
 #include <QTabWidget>
 #include <QDoubleSpinBox>
 #include <QTimer>
+#include <QElapsedTimer>
 #include <QSet>
 #include <QEventLoop>
 #include <QJsonArray>
@@ -67,6 +74,29 @@ private slots:
         QCOMPARE(modelled.status,algorithms::RouteStatus::Success);QVERIFY(std::abs(modelled.total_distance_m-path.total_distance_m)<1e-6);
         QCOMPARE(n->model->route(2,0,algorithms::roadmodel::Profile::General).status,algorithms::RouteStatus::Unreachable);
         auto c=std::make_shared<std::atomic_bool>(true);QVERIFY_EXCEPTION_THROWN(cache.roads({30.59,114.30,30.60,114.31,true},c),std::runtime_error);}
+    // Default area of a dataset whose header bounds include the Wuhan demo
+    // point but whose roads are elsewhere: the load falls back to the roads.
+    void defaultAreaFollowsRoads(){
+        const auto file=dir_->filePath("stretched.osm");
+        write(file,"<osm version=\"0.6\"><bounds minlat=\"-6.12\" minlon=\"80.62\" maxlat=\"34.97\" maxlon=\"140.67\"/>"
+            "<node id=\"1\" lat=\"1.3000\" lon=\"103.8500\"/><node id=\"2\" lat=\"1.3000\" lon=\"103.8510\"/>"
+            "<node id=\"3\" lat=\"1.3010\" lon=\"103.8510\"/><node id=\"4\" lat=\"1.3010\" lon=\"103.8500\"/>"
+            "<node id=\"5\" lat=\"1.3020\" lon=\"103.8520\"/><node id=\"6\" lat=\"20.0\" lon=\"130.0\"/>"
+            "<way id=\"10\"><nd ref=\"1\"/><nd ref=\"2\"/><tag k=\"highway\" v=\"residential\"/></way>"
+            "<way id=\"11\"><nd ref=\"2\"/><nd ref=\"3\"/><tag k=\"highway\" v=\"residential\"/></way>"
+            "<way id=\"12\"><nd ref=\"3\"/><nd ref=\"4\"/><tag k=\"highway\" v=\"residential\"/></way>"
+            "<way id=\"13\"><nd ref=\"3\"/><nd ref=\"5\"/><tag k=\"highway\" v=\"service\"/></way>"
+            "<way id=\"14\"><nd ref=\"5\"/><nd ref=\"6\"/><tag k=\"highway\" v=\"trunk\"/></way></osm>");
+        const auto entry=data::OsmImportParser(dir_->filePath("stretched-cache")).parse(file,{},{},{});QVERIFY2(entry.ok,qPrintable(entry.error));
+        app::NavigationWorkflow flow;QSignalSpy done(&flow,&app::NavigationWorkflow::completed);
+        flow.loadNearRoads(entry,{QPointF(114.305,30.593)},1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);
+        QVERIFY2(done.last()[1].toBool(),qPrintable(flow.status()));QVERIFY(flow.state().network);
+        const auto area=flow.state().loadedArea;
+        QVERIFY2(area.minLat<1.3&&area.maxLat>1.3&&area.minLon<103.85&&area.maxLon>103.85,
+                 qPrintable(QString("%1,%2 - %3,%4").arg(area.minLat).arg(area.minLon).arg(area.maxLat).arg(area.maxLon)));
+        // An explicit centre keeps the old behaviour: no roads there is an error.
+        flow.load(entry,30.593,114.305,1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),2,10000);QVERIFY(!done.last()[1].toBool());
+    }
     void routeAndCancel(){app::NavigationWorkflow flow;QSignalSpy done(&flow,&app::NavigationWorkflow::completed);
         flow.load(imported_,30.593,114.305,1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);QVERIFY(flow.state().network);
         flow.plan({114.305,30.593},{114.307,30.593});QTRY_COMPARE_WITH_TIMEOUT(done.count(),2,10000);QVERIFY(done.last()[1].toBool());QCOMPARE(flow.state().route.size(),3);
@@ -178,6 +208,188 @@ private slots:
         // An endpoint only on the footway's middle snaps to the nearest car-road node.
         flow.plan({114.30005,30.59},{114.3010,30.5910});QTRY_COMPARE_WITH_TIMEOUT(done.count(),4,10000);QVERIFY2(done.last()[1].toBool(),qPrintable(flow.status()));
         QCOMPARE(flow.state().route.front(),QPointF(114.3000,30.5900));
+    }
+    // 1 号：地图“导航”按钮 → 规划并开始模拟导航（真值 → 模拟 GPS → 连续 FMM 导航）；
+    // 拖动可把真实位置移到任意处（离开道路模拟偏航），松开时离路线 ≤ 20 m 回到路线行驶。
+    // 本用例不依赖 FMM 是否安装；真实 FMM 匹配/重算/到达见 LiveNavigationTests::simulatedDriveMatchesReroutesAndArrives。
+    // 1 号（2026-12-03）：右下角“定位到我的位置”。本机 GeoClue2 可能给出位置、被拒或不可用；被拒/不可用时
+    // 改用 IP 定位（此处 P1_IP_LOCATION_URL 指向本地 JSON，不联网）。无论哪种，地图都以结果为中心并标出位置。
+    void mapLocateMe(){
+        {QFile ip(dir_->filePath("ip.json"));QVERIFY(ip.open(QIODevice::WriteOnly));ip.write(R"({"city":"Wuhan","latitude":30.5931,"longitude":114.3062})");}
+        qputenv("P1_IP_LOCATION_URL",QUrl::fromLocalFile(dir_->filePath("ip.json")).toString().toUtf8());
+        ui::Theme theme;theme.apply(*qApp);app::MainWindow window(theme,nullptr,dir_->filePath("cache"));window.resize(1200,800);window.show();window.setCurrentPage("map");
+        qunsetenv("P1_IP_LOCATION_URL");
+        auto* map=window.findChild<QWidget*>("mapPage");auto* canvas=window.findChild<QWidget*>("mapRenderCanvas");
+        auto* locate=map->findChild<QPushButton*>("locateMeButton");QVERIFY(locate);QTRY_VERIFY(locate->isVisible());
+        QCOMPARE(locate->accessibleName(),QString("定位到我的位置"));
+        // Bottom-right corner of the map.
+        const auto corner=locate->mapTo(map,QPoint(locate->width(),locate->height()));
+        QVERIFY(map->width()-corner.x()<=24&&map->height()-corner.y()<=24);
+        auto* flow=window.findChild<app::NavigationWorkflow*>();QSignalSpy done(flow,&app::NavigationWorkflow::completed);
+        // Before any map is loaded: explained, nothing requested.
+        QTest::mouseClick(locate,Qt::LeftButton);QVERIFY(canvas->property("myLocationError").toString().contains(QStringLiteral("请先导入")));
+        flow->load(imported_,30.593,114.305,1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);
+        flow->setEndpoint(false,{114.307,30.593});  // an end point already chosen stays
+        QTRY_VERIFY_WITH_TIMEOUT(canvas->property("regionRevision").toULongLong()>1&&canvas->property("tilesComplete").toBool(),10000);
+        canvas->setProperty("myLocationError",QString());
+        QTest::mouseClick(locate,Qt::LeftButton);
+        QTRY_VERIFY_WITH_TIMEOUT(!canvas->property("myLocationMethod").toString().isEmpty()||!canvas->property("myLocationError").toString().isEmpty(),20000);
+        const auto method=canvas->property("myLocationMethod").toString();
+        qInfo().noquote()<<"locate me on this machine:"<<method<<canvas->property("myLocationProvider").toString()<<canvas->property("myLocationError").toString();
+        QVERIFY2(!method.isEmpty(),qPrintable(canvas->property("myLocationError").toString()));
+        QVERIFY(locate->isEnabled());
+        if(method=="ip"){
+            QTRY_VERIFY_WITH_TIMEOUT(std::abs(canvas->property("centerLongitude").toDouble()-114.3062)<1e-4&&
+                                     std::abs(canvas->property("centerLatitude").toDouble()-30.5931)<1e-4,5000);
+            // IP result = route start (A), no range circle; the view keeps its zoom.
+            QVERIFY(flow->startPoint());QVERIFY(std::abs(flow->startPoint()->x()-114.3062)<1e-9&&std::abs(flow->startPoint()->y()-30.5931)<1e-9);
+            QVERIFY(canvas->property("myLocationIsStart").toBool());
+            QVERIFY(canvas->property("mapNotice").toString().contains(QStringLiteral("已设为起点")));
+            QVERIFY(flow->endPoint());
+            // Drawn as the blue position icon instead of “A”; a start picked elsewhere is “A” again.
+            QTRY_VERIFY(canvas->property("startIsMyLocation").toBool());
+            const auto captures=qEnvironmentVariable("P1_BUSINESS_CAPTURE_DIR");
+            if(!captures.isEmpty()){QTest::qWait(800);QVERIFY(QDir().mkpath(captures));QVERIFY(window.grab().save(QDir(captures).filePath("map-locate-me.png")));}
+            flow->setEndpoint(true,{114.305,30.593});QTRY_VERIFY(!canvas->property("startIsMyLocation").toBool());
+        }
+    }
+    // 1 号（2026-12-03）：地图页定位来源选择“真实定位”——使用 4 号 GeoClue2 源；结果取决于本机
+    // GeoClue2 服务与授权（关闭定位服务时为“定位权限被拒绝”），但必须在 GeoClue2 启动超时（10 s）内给出明确状态。
+    void mapRealLocationSelector(){
+        ui::Theme theme;theme.apply(*qApp);app::MainWindow window(theme,nullptr,dir_->filePath("cache"));window.resize(1200,800);window.show();window.setCurrentPage("map");
+        auto* flow=window.findChild<app::NavigationWorkflow*>();QSignalSpy done(flow,&app::NavigationWorkflow::completed);
+        flow->load(imported_,30.593,114.305,1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);
+        auto* canvas=window.findChild<QWidget*>("mapRenderCanvas");auto* map=window.findChild<QWidget*>("mapPage");
+        flow->setEndpoint(true,{114.305,30.593});flow->setEndpoint(false,{114.307,30.593});
+        flow->plan({114.305,30.593},{114.307,30.593});QTRY_VERIFY_WITH_TIMEOUT(done.count()>=2,10000);QVERIFY(done.last()[1].toBool());
+        auto* selector=map->findChild<QComboBox*>("navigationLocationSource");QVERIFY(selector);QCOMPARE(selector->count(),2);
+        auto* pause=map->findChild<QPushButton*>("navigationPause");auto* speed=map->findChild<QComboBox*>("navigationSpeed");
+        auto* source=map->findChild<QLabel*>("navigationSource");auto* state=map->findChild<QLabel*>("navigationState");
+        QTRY_VERIFY(selector->isVisible());QCOMPARE(source->text(),QString("模拟导航"));QVERIFY(pause->isVisible()&&speed->isVisible());
+#ifndef P1_GEOCLUE2_AVAILABLE
+        QSKIP("built without Qt6::DBus: only the simulated source is offered");
+#else
+        selector->setCurrentIndex(1);
+        QCOMPARE(source->text(),QString("真实定位"));QVERIFY(!pause->isVisible()&&!speed->isVisible());
+        QTest::mouseClick(map->findChild<QPushButton*>("navigationStart"),Qt::LeftButton);
+        QTRY_VERIFY_WITH_TIMEOUT(canvas->property("navigationActive").toBool(),5000);
+        auto* drive=window.findChild<ui::SimulatedDrive*>("simulatedDrive");QVERIFY(drive->real());QVERIFY(!selector->isEnabled()&&!selector->isVisible());
+        QVERIFY(source->isVisible());QCOMPARE(source->text(),QString("真实定位"));
+        QVERIFY(map->findChild<QObject*>("geoclue2Location"));
+        // Starting is bounded by the source's 10 s timeout; any outcome must be named in the bar.
+        QTRY_VERIFY_WITH_TIMEOUT(drive->sourceStatus()&&*drive->sourceStatus()!=contracts::LocationStatus::Starting,12000);
+        qInfo().noquote()<<"GeoClue2 on this machine:"<<state->text()<<"·"<<drive->sourceError();
+        QVERIFY(!state->text().isEmpty()&&!state->text().contains(QStringLiteral("正在启动")));
+        // Regression (2026-12-03): the adapter dropped every GetClient reply and always timed out.
+        QVERIFY2(!drive->sourceError().contains(QStringLiteral("启动超时")),qPrintable(drive->sourceError()));
+        const auto captures=qEnvironmentVariable("P1_BUSINESS_CAPTURE_DIR");
+        if(!captures.isEmpty()){QTest::qWait(300);QVERIFY(QDir().mkpath(captures));QVERIFY(window.grab().save(QDir(captures).filePath("map-real-location.png")));}
+        QTest::mouseClick(map->findChild<QPushButton*>("navigationStop"),Qt::LeftButton);
+        QVERIFY(!drive->active());QVERIFY(selector->isEnabled()&&selector->isVisible());QVERIFY(!source->isVisible());
+        QCOMPARE(map->findChild<QObject*>("geoclue2Location")->property("objectName").toString(),QString("geoclue2Location"));
+#endif
+    }
+    void mapNavigateGpsAndDrag(){
+        ui::Theme theme;theme.apply(*qApp);app::MainWindow window(theme,nullptr,dir_->filePath("cache"));window.resize(1200,800);window.show();window.setCurrentPage("map");
+        auto* flow=window.findChild<app::NavigationWorkflow*>();QSignalSpy done(flow,&app::NavigationWorkflow::completed);
+        flow->load(imported_,30.593,114.305,1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);
+        auto* canvas=window.findChild<QWidget*>("mapRenderCanvas");auto* map=window.findChild<QWidget*>("mapPage");
+        QTRY_VERIFY_WITH_TIMEOUT(canvas->property("regionRevision").toULongLong()>1&&canvas->property("tilesComplete").toBool(),10000);
+        auto* navigate=map->findChild<QPushButton*>("startMapNavigation");QVERIFY(navigate);QCOMPARE(navigate->text(),QString("导航"));
+        QVERIFY(!navigate->isVisible());
+        flow->setEndpoint(true,{114.305,30.593});QVERIFY(!navigate->isVisible());
+        flow->setEndpoint(false,{114.307,30.593});QTRY_VERIFY(navigate->isVisible());QVERIFY(flow->state().route.isEmpty());
+        // No route yet: the button plans first, then starts the simulated drive and the continuous navigation.
+#ifdef P1_VOICE_AVAILABLE
+        // Voice guidance reaches the real voice service (Piper writes a WAV; no sound card needed).
+        auto* voice=window.findChild<app::VoiceService*>("voiceService");QVERIFY(voice);
+        app::VoiceOptions voiceOptions;voiceOptions.ttsBackend="piper";voiceOptions.asrBackend="none";voiceOptions.outputWavPath=dir_->filePath("guidance.wav");
+        voice->setOptions(voiceOptions);
+        QSignalSpy spoken(window.findChild<app::VoiceNavigationBridge*>("voiceNavigationBridge"),&app::VoiceNavigationBridge::announcement);
+#endif
+        QTest::mouseClick(navigate,Qt::LeftButton);QTRY_VERIFY_WITH_TIMEOUT(done.count()>=2,10000);QVERIFY2(done[1][1].toBool(),qPrintable(flow->status()));
+        QTRY_VERIFY_WITH_TIMEOUT(canvas->property("navigationActive").toBool(),5000);QVERIFY(!navigate->isVisible());
+        QVERIFY(flow->liveNavigation().active);
+        QCOMPARE(map->findChild<QLabel*>("navigationSource")->text(),QString("模拟导航"));
+        // The start announcement does not wait for the first map match.
+        QVERIFY2(canvas->property("lastAnnouncement").toString().startsWith(QStringLiteral("开始导航，全程")),qPrintable(canvas->property("lastAnnouncement").toString()));
+        auto* voiceToggle=map->findChild<QPushButton*>("navigationVoice");QVERIFY(voiceToggle&&voiceToggle->isChecked());QCOMPARE(voiceToggle->text(),QString("播报：开"));
+#ifdef P1_VOICE_AVAILABLE
+        QVERIFY(spoken.count()>=1);QVERIFY(spoken.first().first().toString().startsWith(QStringLiteral("开始导航")));
+#endif
+        QTest::mouseClick(voiceToggle,Qt::LeftButton);QCOMPARE(voiceToggle->text(),QString("播报：关"));
+        QVERIFY(!window.findChild<ui::SimulatedDrive*>("simulatedDrive")->voiceEnabled());
+        QTest::mouseClick(voiceToggle,Qt::LeftButton);
+        QVERIFY(canvas->property("gpsFixCount").toInt()>=1);
+        QTRY_VERIFY_WITH_TIMEOUT(canvas->property("gpsFixCount").toInt()>=3,6000);
+        auto geo=[&](const char* lon,const char* lat){return QPointF(canvas->property(lon).toDouble(),canvas->property(lat).toDouble());};
+        auto metres=[](QPointF a,QPointF b){return QLineF(ui::mapProject(a),ui::mapProject(b)).length()*std::cos(a.y()*M_PI/180);};
+        // Fixes are generated around the simulated true position, which drives along the route.
+        QVERIFY(canvas->property("truthOnRoute").toBool());
+        QVERIFY(std::abs(canvas->property("truthLatitude").toDouble()-30.593)<1e-6);
+        QVERIFY(metres(geo("truthLongitude","truthLatitude"),geo("gpsLatestLongitude","gpsLatestLatitude"))<100);
+        const double startLon=canvas->property("truthLongitude").toDouble();
+        QTRY_VERIFY_WITH_TIMEOUT(canvas->property("truthLongitude").toDouble()>startLon,3000);
+        // Pause: the vehicle stops, GPS keeps reporting (static drift).
+        auto* pause=map->findChild<QPushButton*>("navigationPause");QTest::mouseClick(pause,Qt::LeftButton);QVERIFY(canvas->property("navigationPaused").toBool());
+        QTest::qWait(150);
+        const double stoppedLon=canvas->property("truthLongitude").toDouble();const auto published=canvas->property("gpsPublished").toULongLong();
+        QTRY_VERIFY_WITH_TIMEOUT(canvas->property("gpsPublished").toULongLong()>published,3000);
+        QCOMPARE(canvas->property("truthLongitude").toDouble(),stoppedLon);
+        // Drag the vehicle off the road, 55 m north of the route: it goes exactly where the mouse is.
+        QTest::qWait(100);
+        QVERIFY(canvas->property("dragHandleVisible").toBool());
+        const QPoint handle(qRound(canvas->property("dragHandleX").toDouble()),qRound(canvas->property("dragHandleY").toDouble()));
+        const auto centre=canvas->property("centerLongitude").toDouble();
+        QTest::mousePress(canvas,Qt::LeftButton,Qt::NoModifier,handle);QVERIFY(canvas->property("markerDragging").toBool());
+        const QPointF offRoad(114.306,30.5935);const auto off=mapPixel(canvas,*flow->state().network,offRoad);
+        QTest::mouseMove(canvas,off);
+        QTRY_VERIFY(metres(geo("truthLongitude","truthLatitude"),offRoad)<3);
+        QVERIFY(!canvas->property("truthOnRoute").toBool());
+        // While dragging, fixes are produced around the dragged position.
+        const auto before=canvas->property("gpsPublished").toULongLong();
+        QTRY_VERIFY_WITH_TIMEOUT(canvas->property("gpsPublished").toULongLong()>before,3000);
+        QVERIFY(metres(geo("gpsLatestLongitude","gpsLatestLatitude"),offRoad)<100);
+        QTest::mouseRelease(canvas,Qt::LeftButton,Qt::NoModifier,off);
+        QVERIFY(!canvas->property("markerDragging").toBool());
+        QCOMPARE(canvas->property("centerLongitude").toDouble(),centre); // the drag did not pan the map
+        // Released 55 m from the route without a re-plan: the vehicle waits off the road.
+        QVERIFY(!canvas->property("truthOnRoute").toBool());
+        QVERIFY(metres(geo("truthLongitude","truthLatitude"),offRoad)<3);
+        const auto captures=qEnvironmentVariable("P1_BUSINESS_CAPTURE_DIR");
+        if(!captures.isEmpty()){QTest::qWait(3000);QVERIFY(QDir().mkpath(captures));QVERIFY(window.grab().save(QDir(captures).filePath("map-navigation-offroute.png")));}
+        // Drag it back next to the road (8 m): on release it rejoins the route.
+        // The true-position ring is a drag handle too (as is the matched vehicle icon, when FMM runs).
+        QTest::mousePress(canvas,Qt::LeftButton,Qt::NoModifier,mapPixel(canvas,*flow->state().network,geo("truthLongitude","truthLatitude")));
+        QVERIFY(canvas->property("markerDragging").toBool());
+        const auto near=mapPixel(canvas,*flow->state().network,{114.3062,30.59307});
+        QTest::mouseMove(canvas,near);QTest::mouseRelease(canvas,Qt::LeftButton,Qt::NoModifier,near);
+        QVERIFY(canvas->property("truthOnRoute").toBool());QVERIFY(std::abs(canvas->property("truthLatitude").toDouble()-30.593)<1e-6);
+        if(!captures.isEmpty()){QTest::qWait(1500);QVERIFY(QDir().mkpath(captures));QVERIFY(window.grab().save(QDir(captures).filePath("map-navigation-gps.png")));}
+        QTest::mouseClick(map->findChild<QPushButton*>("navigationStop"),Qt::LeftButton);
+        QVERIFY(!canvas->property("navigationActive").toBool());QCOMPARE(canvas->property("gpsFixCount").toInt(),0);
+        QVERIFY(!flow->liveNavigation().active);
+        QVERIFY(!canvas->property("dragHandleVisible").toBool());QTRY_VERIFY(navigate->isVisible());
+    }
+    // FMM lookup: environment variable first; a wrong path is reported with what to do, and the
+    // map-page drive says so at once instead of after three failed preparations.
+    void matchingBackendLookup(){
+        const QByteArray previousFmm=qgetenv("P1_FMM_EXECUTABLE"),previousUbodt=qgetenv("P1_UBODT_EXECUTABLE");
+        qputenv("P1_FMM_EXECUTABLE",dir_->filePath("missing/fmm").toUtf8());qputenv("P1_UBODT_EXECUTABLE",dir_->filePath("missing/ubodt_gen").toUtf8());
+        QCOMPARE(app::NavigationWorkflow::matchingBackend("fmm"),dir_->filePath("missing/fmm"));
+        const auto problem=app::NavigationWorkflow::matchingBackendProblem();
+        QVERIFY(problem.contains("fmm")&&problem.contains("ubodt_gen")&&problem.contains("P1_FMM_BACKEND_DIR"));
+        app::NavigationWorkflow flow;QSignalSpy done(&flow,&app::NavigationWorkflow::completed);
+        flow.load(imported_,30.593,114.305,1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,10000);
+        flow.plan({114.305,30.593},{114.307,30.593});QTRY_COMPARE_WITH_TIMEOUT(done.count(),2,10000);QVERIFY(done.last()[1].toBool());
+        ui::SimulatedDrive drive(&flow);drive.setAutoTick(false);drive.setVoiceEnabled(false);
+        QVERIFY(drive.start());QCOMPARE(drive.matchingProblem(),problem);QVERIFY(drive.phase().startsWith(QStringLiteral("无法地图匹配")));
+        drive.stop();
+        if(previousFmm.isEmpty())qunsetenv("P1_FMM_EXECUTABLE");else qputenv("P1_FMM_EXECUTABLE",previousFmm);
+        if(previousUbodt.isEmpty())qunsetenv("P1_UBODT_EXECUTABLE");else qputenv("P1_UBODT_EXECUTABLE",previousUbodt);
+#ifdef P1_FMM_BACKEND_DIR_CONFIGURED
+        QVERIFY2(app::NavigationWorkflow::matchingBackendProblem().isEmpty(),qPrintable(app::NavigationWorkflow::matchingBackendProblem()));
+#endif
     }
     void routeModeMenu(){
         ui::Theme theme;theme.apply(*qApp);app::MainWindow window(theme,nullptr,dir_->filePath("cache"));window.show();window.setCurrentPage("map");
@@ -467,6 +679,60 @@ private slots:
                 QVERIFY2(ok,qPrintable(flow.status()));QVERIFY(flow.state().matched.size()>=2);
             }
         }
+    }
+    // Real acceptance (opt-in): map-page navigation with the app's own FMM lookup (no P1_FMM_*
+    // variables): match, drag the vehicle off the route onto another street, reroute, release,
+    // drive on and arrive. Rows: Hubei import (P1_REAL_MAP_CACHE, Wuchang/Xudong) and Singapore
+    // import (P1_REAL_MAP_CACHE_SINGAPORE, Toa Payoh: dense roads, large UBODT).
+    void realDriveReroute_data(){
+        QTest::addColumn<QString>("variable");QTest::addColumn<QPointF>("centre");QTest::addColumn<QPointF>("start");QTest::addColumn<QPointF>("end");
+        QTest::newRow("wuhan-xudong")<<QString("P1_REAL_MAP_CACHE")<<QPointF(114.3445,30.5895)<<QPointF(114.3385,30.5855)<<QPointF(114.3515,30.5935);
+        QTest::newRow("singapore-toa-payoh")<<QString("P1_REAL_MAP_CACHE_SINGAPORE")<<QPointF(103.8565,1.3360)<<QPointF(103.8528,1.3365)<<QPointF(103.8605,1.3362);
+    }
+    void realDriveReroute(){QFETCH(QString,variable);QFETCH(QPointF,centre);QFETCH(QPointF,start);QFETCH(QPointF,end);
+        const auto cache=qEnvironmentVariable(variable.toUtf8().constData());if(cache.isEmpty())QSKIP(qPrintable("Set "+variable+" for the real off-route drive"));
+        QVERIFY2(qEnvironmentVariable("P1_FMM_EXECUTABLE").isEmpty(),"run without P1_FMM_* to exercise the app's own lookup");
+        QVERIFY2(app::NavigationWorkflow::matchingBackendProblem().isEmpty(),qPrintable(app::NavigationWorkflow::matchingBackendProblem()));
+        const auto imported=data::ImportedDataset(cache).summary();ui::Theme theme;theme.apply(*qApp);app::MainWindow window(theme);window.resize(1440,900);window.show();window.setCurrentPage("map");
+        auto& flow=*window.findChild<app::NavigationWorkflow*>();QSignalSpy done(&flow,&app::NavigationWorkflow::completed);
+        flow.load(imported,centre.y(),centre.x(),1);QTRY_COMPARE_WITH_TIMEOUT(done.count(),1,180000);QVERIFY2(done.last()[1].toBool(),qPrintable(flow.status()));
+        flow.setRouteMode(app::RouteMode::Driving);
+        flow.plan(start,end);QTRY_COMPARE_WITH_TIMEOUT(done.count(),2,60000);QVERIFY2(done.last()[1].toBool(),qPrintable(flow.status()));
+        auto* drive=window.findChild<ui::SimulatedDrive*>("simulatedDrive");QVERIFY(drive);drive->setAutoTick(false);drive->setVoiceEnabled(false);
+        QVERIFY2(drive->start(),qPrintable(drive->lastError()));QVERIFY2(drive->matchingProblem().isEmpty(),qPrintable(drive->matchingProblem()));
+        QElapsedTimer clock;clock.start();
+        QTRY_VERIFY_WITH_TIMEOUT(!flow.liveNavigation().preparing&&flow.liveNavigation().matchStatus,120000);
+        qInfo().noquote()<<"preparation"<<clock.elapsed()<<"ms ·"<<flow.status()<<flow.metrics();
+        QVERIFY2(clock.elapsed()<30000,"UBODT preparation must not keep the drive unmatched for long");
+        auto second=[&](int n=1){for(int i=0;i<n;++i){drive->tick(int(1000/drive->speedMultiplier()));
+            QElapsedTimer w;w.start();while(flow.navigationTaskCount()&&w.elapsed()<15000)QTest::qWait(10);}};
+        second(5);QVERIFY2(drive->matchedPosition(),qPrintable(flow.status()+" / "+drive->phase()));
+        qInfo().noquote()<<"per-fix FMM"<<flow.liveNavigation().matchMs<<"ms (fix spacing 1000 ms)";
+        QVERIFY2(flow.liveNavigation().matchMs<1000,"each match must finish before the next 1 Hz fix");
+        QVERIFY2(*drive->matchedDistanceToRouteM()<15,qPrintable(QString::number(*drive->matchedDistanceToRouteM())));
+        // Off the route: 150 m to the north-west of the vehicle, roughly perpendicular to this north-east route.
+        const auto at=*drive->truePosition();const QPointF off(at.x()-0.0011,at.y()+0.0009);
+        const auto routeBefore=flow.state().route;
+        QStringList rejected;QObject::connect(&flow,&app::NavigationWorkflow::navigationRerouteFinished,&flow,
+            [&](const contracts::RoutePlanResult&,const QString& error){if(!error.isEmpty())rejected<<error;});
+        drive->beginDrag();drive->dragTo(off);
+        int seconds=0;for(;seconds<60&&drive->rerouteCount()==0;++seconds)second();
+        qInfo().noquote()<<"reroute after"<<seconds<<"simulated s ·"<<flow.status()<<"·"<<drive->phase()<<"· rerouteError"<<flow.liveNavigation().rerouteError
+                         <<"· matched distance"<<drive->matchedDistanceToRouteM().value_or(-1)<<"· rejected:"<<rejected.join(" | ");
+        QVERIFY2(drive->rerouteCount()>=1,qPrintable(flow.status()+" / "+flow.liveNavigation().rerouteError));
+        // Rerouting starts on the vehicle's current edge: accepted at the first attempt (3 s rule + 1 fix).
+        QVERIFY2(rejected.isEmpty()&&seconds<=10,qPrintable(rejected.join(" | ")));
+        QVERIFY(flow.state().route!=routeBefore);
+        const auto captures=qEnvironmentVariable("P1_BUSINESS_CAPTURE_DIR");
+        if(!captures.isEmpty()){second(3);QTest::qWait(800);QVERIFY(QDir().mkpath(captures));QVERIFY(window.grab().save(QDir(captures).filePath(QString(QTest::currentDataTag())+"-drive-reroute.png")));}
+        drive->endDrag();QVERIFY(drive->onRoute());
+        drive->setSpeedMultiplier(4.0);
+        for(seconds=0;seconds<900&&!drive->arrived();++seconds)second();
+        qInfo().noquote()<<"arrival after"<<seconds<<"ticks ·"<<drive->phase()<<"· reroutes"<<drive->rerouteCount();
+        QVERIFY2(drive->arrived(),qPrintable(flow.status()+" / "+drive->phase()));
+        qInfo().noquote()<<"spoken:"<<drive->spokenLog().join(" / ");
+        // Rejected attempts are retried silently: at most one off-route prompt per applied reroute (+1 still pending).
+        QVERIFY(drive->spokenLog().count(QStringLiteral("您已偏离路线，正在重新规划"))<=drive->rerouteCount()+1);
     }
     void pairedScenario(){const auto cache=qEnvironmentVariable("P1_REAL_MAP_CACHE");if(cache.isEmpty())QSKIP("real map cache required");
         ui::Theme theme;theme.apply(*qApp);app::MainWindow window(theme);window.show();window.setCurrentPage("map");auto& flow=*window.findChild<app::NavigationWorkflow*>();

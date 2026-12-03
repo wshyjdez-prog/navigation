@@ -82,7 +82,7 @@ src/data/osmx/tools/verify-osmx.sh --file /path/to/test.osmx
 | Ubuntu/Qt 6.4.2 构建与桌面验收 | 阻塞 | 当前主机无可用虚拟机/WSL/SSH 入口 |
 | Qt 6.4.2 编译兼容性 | 未验证 | 代码只用 Qt 6.0+ API，但未在 6.4.2 实际编译 |
 | 峰值内存 / 查询基准 | 未测 | 需要目标环境采样 |
-| 完整 StorageAdapter | 未开始 | 属第 3 次作业范围 |
+| 完整 StorageAdapter | 进行中（本机预检通过） | 2026-12-01 已实现 `p1_storage`（SQLite + 本地文件系统、离线包安装/读取/校验、用户偏好/收藏/历史），本机 Qt 6.11 20/20、0 warning，安装分发通过；统一 Ubuntu/Qt 6.4.2 未复验，见 `docs/storage-adapter.md` |
 | G7/X07 离线包（下载/增量更新/回滚） | 待外部确认 | 本模块只做到本地缓存目录约定 |
 | 启动时自动恢复上次数据集 | 未实现（有意） | 改为页面手动重开，避免启动解析开销 |
 
