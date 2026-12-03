@@ -229,14 +229,15 @@ private slots:
         QCOMPARE(results[1].instructions[1].kind, GuidanceKind::ArriveDestination);
     }
 
-    // 会话全链路：折线重载 → 规划回流一次性注入真实引导（出发/右转，替换 stub 占位）
-    // → 沿程推进 guidanceUpdated（越过机动点后当前引导 = 右转）。
+    // 会话全链路：折线重载 → 规划回流一次性注入真实引导（出发/右转/到达，替换
+    // stub 占位）→ 沿程推进 guidanceUpdated。新增验证（2026-12-03 再修）：信号
+    // 与快照一致——拐点前发"右转"且距离为正（相对距离），走过拐点后发"到达"。
     void sessionPolylineDrivesGuidance() {
         NavigationSession session;
-        std::vector<GuidanceKind> guidanceLog;
+        std::vector<GuidanceInstruction> guidanceLog;
         QObject::connect(&session, &NavigationSession::guidanceUpdated,
                          [&guidanceLog](const GuidanceInstruction& ins) {
-                             guidanceLog.push_back(ins.kind);
+                             guidanceLog.push_back(ins);
                          });
         // 脚本化匹配：沿线（偏离 0.5 m）、沿程按帧推进（回放步长 15 m）。
         QObject::connect(&session, &NavigationSession::mapMatchRequested,
@@ -250,23 +251,31 @@ private slots:
                          });
 
         session.mockSource()->setStepIntervalMs(50);
-        // L 形折线（赤道）：北 111 m → 东 111 m，机动点在 111 m 处。
+        // L 形折线（赤道）：北 111 m（机动点=右转）→ 东 111 m（终点，总 222 m）。
         const auto requestId = session.startSimulated(
             makeRequest(), {wgs84(0.0, 0.0), wgs84(kDegStep, 0.0), wgs84(kDegStep, kDegStep)});
         QVERIFY(requestId != 0);
         QVERIFY(waitFor([&] { return session.status() == NavigationStatus::Navigating; }));
 
-        // 引导已注入且被状态机推进：先 Depart，越过 111 m 机动点后 guidanceUpdated
-        // 切到 TurnRight（事件流语义不变）。快照引导学生放下一条未执行——越过
-        // TurnRight 后下一条为"到达目的地"（2026-12-03 再修）。
+        // 第一条是"出发"（导航开始播报）。
+        QVERIFY(waitFor([&] { return !guidanceLog.empty(); }));
+        QCOMPARE(guidanceLog.front().kind, GuidanceKind::Depart);
+
+        // 拐点前发出"右转"，距离为正（相对拐点的实时距离，而非从起点算）。
         QVERIFY(waitFor([&] {
-            return !guidanceLog.empty() && guidanceLog.back() == GuidanceKind::TurnRight;
+            return guidanceLog.size() >= 2 && guidanceLog.back().kind == GuidanceKind::TurnRight;
         }));
-        QVERIFY(guidanceLog.front() == GuidanceKind::Depart);
-        const auto snap = session.snapshot();
-        QVERIFY(snap.guidance.has_value());
-        QCOMPARE(snap.guidance->kind, GuidanceKind::ArriveDestination);
-        QCOMPARE(snap.guidance->text, QStringLiteral("到达目的地"));
+        QVERIFY(guidanceLog.back().distanceToManeuverM > 0.0); // 相对距离为正
+        QVERIFY(guidanceLog.back().distanceToManeuverM < 120.0); // 未到拐点（< 111 m 附近）
+
+        // 快照与信号一致：拐点前快照动作点也是"右转"。
+        QCOMPARE(session.snapshot().guidance->kind, GuidanceKind::TurnRight);
+
+        // 走过拐点后（沿程越过 111 m），发出"到达"。
+        QVERIFY(waitFor([&] {
+            return guidanceLog.back().kind == GuidanceKind::ArriveDestination;
+        }));
+        QVERIFY(guidanceLog.back().distanceToManeuverM >= 0.0);
         session.stop();
     }
 
