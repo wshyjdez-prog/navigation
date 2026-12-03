@@ -3,8 +3,10 @@
 // 两层语义、倍速/跳转/单步、stop 后零回调（契约 ③）、定位来源切换（Mock↔External）。
 // 匹配结果由脚本化桩提供（生产为 3 号 MapMatcher；偏离量计算不归会话/4 号边界）。
 // 脚本长度 ≤ 帧数：脚本内全部条目按 seq 命中，不依赖 fallback 分支（确定性）。
-// 2026-12-03 增：内置偏离量源（方案 B 过渡）——无脚本匹配器时由会话自动应答
-// distanceToRouteM，真实流程触发偏航与自动重算（见 builtinDeviation* 两个用例）。
+// 2026-12-03 增：内置偏离量/沿程源（方案 B 过渡）——无脚本匹配器时由会话自动
+// 应答 distanceToRouteM + alongRouteDistanceM（二次修复补齐沿程：到得了"到达"、
+// 剩余距离与转向提示更新），真实流程触发偏航与自动重算，且重算后合成回连折线
+// 使偏航可再次触发（见 builtinDeviation* 与 builtinSimulatedJourneyToArrival 用例）。
 #include "navigation/MockLocationSource.h"
 #include "navigation/NavigationSession.h"
 
@@ -143,6 +145,18 @@ RoutePlanRequest makeRequest() {
     return request;
 }
 
+// 起终点与折线一致的请求（内置偏航用例用）：origin = 折线起点，destination =
+// 折线终点。这样 stub 首次规划 totalDistanceM = haversine(起,终) ≈ 折线弧长，
+// 重算 totalDistanceM = haversine(偏航点,终) ≈ 合成回连折线剩余弧长——两者沿程
+// 口径自洽，不会因 destination 与折线错配而提前到达。
+RoutePlanRequest makeRequestAlong(double destLatDeg, double destLonDeg) {
+    RoutePlanRequest request;
+    request.origin = GeoCoordinate{CoordinateSystem::WGS84, 39.9000, 116.4000, {}};
+    request.destination = GeoCoordinate{CoordinateSystem::WGS84, destLatDeg, destLonDeg, {}};
+    request.dataVersion = QStringLiteral("v1");
+    return request;
+}
+
 // ── 方案 B（内置偏离量源，2026-12-03）测试辅助 ───────────────────────────────
 
 // 南北向路线折线 (39.9000,116.4000) → (39.9040,116.4000)（约 445 m，5 顶点）。
@@ -150,6 +164,18 @@ std::vector<GeoCoordinate> deviationRoutePolyline() {
     std::vector<GeoCoordinate> polyline;
     for (int i = 0; i <= 4; ++i) {
         polyline.push_back(GeoCoordinate{CoordinateSystem::WGS84, 39.9000 + 0.0010 * i,
+                                         116.4000, {}});
+    }
+    return polyline;
+}
+
+// 更长南北向折线（二次偏航用例用）：(39.9000,116.4000) → (39.9070,116.4000)
+// （约 778 m，11 顶点）——覆盖 makeDeviationTrackTwice 16 帧全程（末帧纬度
+// 39.9060），两次偏航都在到达前。
+std::vector<GeoCoordinate> longDeviationRoutePolyline() {
+    std::vector<GeoCoordinate> polyline;
+    for (int i = 0; i <= 10; ++i) {
+        polyline.push_back(GeoCoordinate{CoordinateSystem::WGS84, 39.9000 + 0.0007 * i,
                                          116.4000, {}});
     }
     return polyline;
@@ -166,6 +192,32 @@ FixedTrack makeDeviationTrack() {
         s.coordinate = GeoCoordinate{CoordinateSystem::WGS84, 39.9000 + 0.0004 * i,
                                      (i >= 3 && i <= 6) ? 116.40025 : 116.40000, {}};
         s.timestampMs = 1767225600000LL + i * 1000;
+        s.horizontalAccuracyM = 5.0;
+        s.source = SourceKind::Mock;
+        s.seq = static_cast<std::uint64_t>(i);
+        s.dataVersion = QStringLiteral("v1");
+        track.frames.push_back(std::move(s));
+    }
+    return track;
+}
+
+// 16 帧轨迹（2 s 间隔）：两段偏出——0-2 北上；3-6 东偏（首次偏航）；7-11 回线
+// 北上；12-15 西偏（0.00025° 经度，二次偏航）。验证重算后合成回连折线仍能
+// 再次检出偏航（2026-12-03 二次修复：此前每趟仅首次偏航可被检测）。2 s 间隔
+// 使两次偏航确认点（帧 6 与帧 14+）相距 >10 s（重算最小间隔），第二次偏航能
+// 触发第二次重算。
+FixedTrack makeDeviationTrackTwice() {
+    FixedTrack track;
+    track.sourceName = QStringLiteral("deviation-twice-track");
+    track.dataVersion = QStringLiteral("v1");
+    for (int i = 0; i < 16; ++i) {
+        PositionSample s;
+        s.coordinate = GeoCoordinate{CoordinateSystem::WGS84, 39.9000 + 0.0004 * i,
+                                     (i >= 3 && i <= 6) ? 116.40025
+                                                        : (i >= 12 && i <= 15) ? 116.39975
+                                                                               : 116.40000,
+                                     {}};
+        s.timestampMs = 1767225600000LL + i * 2000;
         s.horizontalAccuracyM = 5.0;
         s.source = SourceKind::Mock;
         s.seq = static_cast<std::uint64_t>(i);
@@ -302,22 +354,24 @@ private slots:
         session.stop();
     }
 
-    // 方案 B（内置偏离量源，2026-12-03）：不接任何脚本匹配器——偏离量由会话内置
-    // RouteDeviationCalculator（Boost.Geometry 点到折线距离）自动应答，真实流程
-    // 触发偏航与自动重算。偏出 ~21 m 持续 ≥3 s（≥3 帧）→ OffRouteDetected →
-    // RerouteRequested → RouteUpdated（stub 新路线无几何，偏离量如实清空）→ 回
-    // Navigating；随后位置回到原折线，不再有新偏航/重算（恢复正常导航、无误触发循环）。
+    // 方案 B（内置偏离量/沿程源，2026-12-03）：不接任何脚本匹配器——偏离量与
+    // 沿程均由会话内置 RouteDeviationCalculator（Boost.Geometry 点到折线投影）
+    // 自动应答，真实流程触发偏航与自动重算。偏出 ~21 m 持续 ≥3 s（≥3 帧）→
+    // OffRouteDetected → RerouteRequested → RouteUpdated（会话合成回连折线接入
+    // 新几何）→ 回 Navigating；随后位置回到原折线继续北上，不再有新偏航/重算
+    // （恢复正常导航、无误触发循环——合成回连折线的剩余部分仍覆盖该区域，
+    // 几何连续）。
     void builtinDeviationOffRouteRerouteAndReturn() {
         NavigationSession session;
         Rig rig;
         rig.attach(session);
         session.mockSource()->setStepIntervalMs(50);
 
-        QVERIFY(session.loadTrack(makeDeviationTrack()));
-        QVERIFY(session.startSimulated(makeRequest()) != 0); // 沿用已加载轨迹
-        // 已知当前路线折线（折线重载场景由 startSimulated 自动配置；自备轨迹经
-        // deviationSource() 配置——对应第 4 次真实规划器提供路线几何的接法）。
-        QVERIFY(session.deviationSource()->setRoute(deviationRoutePolyline()));
+        // 折线重载 + 自备偏离轨迹：折线既作引导注入基准，也作内置偏离量/沿程
+        // 路线（重算后由会话合成回连折线续接），无需手工 deviationSource()->setRoute。
+        // 起终点与折线一致（destination = 折线终点），保证重算口径自洽。
+        QVERIFY(session.startSimulated(makeRequestAlong(39.9040, 116.4000),
+                                       deviationRoutePolyline(), makeDeviationTrack()) != 0);
         QVERIFY(waitFor([&] { return session.status() == NavigationStatus::Navigating; }));
 
         // 偏航确认（帧 3-6 偏出 >15 m，≥3 帧 + ≥3 s 在帧 6 达成）→ 自动重算 → 采纳。
@@ -326,20 +380,74 @@ private slots:
         }, 8000));
         QCOMPARE(rig.eventCount(NavigationEventKind::OffRouteDetected), 1);
         QCOMPARE(rig.eventCount(NavigationEventKind::RerouteRequested), 1);
-        QVERIFY(rig.matches.size() >= 4); // 内置偏离量源应答过匹配请求
+        QVERIFY(rig.matches.size() >= 4); // 内置偏离量/沿程源应答过匹配请求
         QCOMPARE(rig.errors.size(), 0);
 
-        // 重算后的新路线（stub）无几何：偏离量清空（无证据）。后续回到原折线的
-        // 帧不再产生新的偏航/重算——恢复正常导航，无重算循环。
+        // 重算后：会话已合成回连折线（偏航点→垂足→原路线剩余），偏离量/沿程
+        // 证据连续。回到原折线的帧不再产生新的偏航/重算（恢复正常导航，无重算
+        // 循环）；沿程证据驱动回归段继续推进（可达 Arrived，属正常闭环）。
         QVERIFY(waitFor([&] { return session.mockSource()->nextTrackFrame() >= 12; }, 8000));
         QCOMPARE(rig.eventCount(NavigationEventKind::OffRouteDetected), 1);
         QCOMPARE(rig.eventCount(NavigationEventKind::RouteUpdated), 1);
-        QCOMPARE(session.status(), NavigationStatus::Navigating);
+        QVERIFY(session.status() == NavigationStatus::Navigating ||
+                session.status() == NavigationStatus::Arrived);
         session.stop();
     }
 
-    // 方案 B：内置偏离量源可关闭（外接 3 号真实匹配器/脚本匹配器时，避免同一
-    // 匹配请求被双重应答）。关闭后即使有路线折线 + 偏出 >15 m 的轨迹，也无
+    // 方案 B 二次修复（2026-12-03）：无任何脚本匹配器、折线重载（内置偏离量/
+    // 沿程源自动应答），全程沿路线行驶必须能到达 Arrived——此前只填横向偏离、
+    // 不填 alongRouteDistanceM，状态机推进/到达缺证据，沿途到不了"到达"、
+    // 剩余距离与转向提示不更新。本用例为真实流程缺陷的回归测试。
+    void builtinSimulatedJourneyToArrival() {
+        NavigationSession session;
+        Rig rig;
+        rig.attach(session);
+        session.mockSource()->setStepIntervalMs(50);
+
+        // 南北向折线（约 445 m），无自备轨迹：折线等距采样自建沿线回放轨迹。
+        // destination 与折线终点一致。
+        QVERIFY(session.startSimulated(makeRequestAlong(39.9040, 116.4000),
+                                       deviationRoutePolyline()) != 0);
+        QVERIFY(waitFor([&] { return session.status() == NavigationStatus::Navigating; }));
+
+        // 沿线行驶到终点：内置沿程证据驱动推进与到达判定（25 m 半径）。
+        QVERIFY(waitFor([&] { return session.status() == NavigationStatus::Arrived; }, 12000));
+        QCOMPARE(rig.eventCount(NavigationEventKind::Arrived), 1);
+        QCOMPARE(rig.eventCount(NavigationEventKind::OffRouteDetected), 0);
+        QCOMPARE(rig.errors.size(), 0);
+        QVERIFY(rig.guidanceUpdates >= 1); // 转向提示推进过（不再恒为"出发"）
+        const auto snap = session.snapshot();
+        QVERIFY(snap.remainingDistanceM.has_value());
+        QVERIFY(*snap.remainingDistanceM < 30.0); // 到达时剩余距离近零
+        session.stop();
+    }
+
+    // 方案 B 二次修复（2026-12-03）：重算后的新路线由装饰器合成回连折线，偏航
+    // 可多次触发。轨迹：0-2 北上 → 3-6 东偏（首次偏航+重算）→ 7-11 回线北上
+    // → 12-15 再次西偏触发第二次偏航。验证 OffRouteDetected ≥2 且 RouteUpdated ≥2。
+    void builtinDeviationTriggersTwice() {
+        NavigationSession session;
+        Rig rig;
+        rig.attach(session);
+        session.mockSource()->setStepIntervalMs(50);
+
+        // 折线重载 + 自备轨迹（含两段偏出，折线用更长折线覆盖全 16 帧，两次
+        // 偏航都在到达前；destination 与折线终点一致保证重算口径自洽）。
+        QVERIFY(session.startSimulated(makeRequestAlong(39.9070, 116.4000),
+                                       longDeviationRoutePolyline(),
+                                       makeDeviationTrackTwice()) != 0);
+        QVERIFY(waitFor([&] { return session.status() == NavigationStatus::Navigating; }));
+
+        QVERIFY(waitFor([&] { return session.mockSource()->nextTrackFrame() >= 16; }, 12000));
+        // 两次偏航：重算后合成回连折线仍覆盖后续北向段，第二次偏出仍能被检出。
+        QVERIFY(rig.eventCount(NavigationEventKind::OffRouteDetected) >= 2);
+        QVERIFY(rig.eventCount(NavigationEventKind::RerouteRequested) >= 2);
+        QCOMPARE(rig.errors.size(), 0);
+        session.stop();
+    }
+
+    // 方案 B：内置偏离量/沿程源可关闭（外接 3 号真实匹配器/脚本匹配器时，避免
+    // 同一匹配请求被双重应答）。关闭后即使有路线折线 + 偏出 >15 m 的轨迹，也无
     // 偏航事件（无证据）。
     void builtinDeviationCanBeDisabled() {
         NavigationSession session;
@@ -348,9 +456,10 @@ private slots:
         session.setBuiltinDeviationEnabled(false);
         session.mockSource()->setStepIntervalMs(50);
 
-        QVERIFY(session.loadTrack(makeDeviationTrack()));
-        QVERIFY(session.startSimulated(makeRequest()) != 0);
-        QVERIFY(session.deviationSource()->setRoute(deviationRoutePolyline()));
+        // 折线重载 + 自备偏离轨迹：折线仍作引导注入基准，但内置偏离量/沿程源
+        // 已关闭——不再自动应答 mapMatchRequested（无匹配结果回流，无偏航证据）。
+        QVERIFY(session.startSimulated(makeRequestAlong(39.9040, 116.4000),
+                                       deviationRoutePolyline(), makeDeviationTrack()) != 0);
         QVERIFY(waitFor([&] { return session.status() == NavigationStatus::Navigating; }));
         QVERIFY(waitFor([&] { return session.mockSource()->nextTrackFrame() >= 12; }, 8000));
 

@@ -11,12 +11,17 @@
 //   - 本类只做装配与转发，不新增任何导航行为：五态转换、偏航判定、重算去重
 //     全部在 NavigationStateMachine（契约第 ⑤⑥ 节）；回放语义在 MockLocationSource；
 //     线程模型在 AsyncPlannerBridge。
-//   - 偏离量来源（方案 B 过渡，2026-12-03）：既定分工归 3 号（MapMatcher 的
-//     distanceToRouteM），但其 FMM 实现不填该值且单次约 47 s 不适合逐帧调用。
-//     会话内置 RouteDeviationCalculator（Boost.Geometry 点到折线距离）自动应答
-//     mapMatchRequested，只填 distanceToRouteM；外接真实匹配器（3 号方案 A 或
-//     脚本化测试匹配器）时应经 setBuiltinDeviationEnabled(false) 关闭，避免同一
-//     匹配请求被双重应答。3 号接口到位后整体替换（入口 mapMatchReady 不变）。
+//   - 偏离量/沿程来源（方案 B 过渡，2026-12-03）：既定分工归 3 号（MapMatcher 的
+//     distanceToRouteM / alongRouteDistanceM），但其 FMM 实现不填这两个值且单次
+//     约 47 s 不适合逐帧调用。会话内置 RouteDeviationCalculator（Boost.Geometry
+//     点到折线投影）自动应答 mapMatchRequested，同时填横向偏离（偏航/回归判定）
+//     与沿程距离（引导推进/剩余距离/到达判定，2026-12-03 二次修复补齐）；
+//     外接真实匹配器（3 号方案 A 或脚本化测试匹配器）时应经
+//     setBuiltinDeviationEnabled(false) 关闭，避免同一匹配请求被双重应答。
+//     3 号接口到位后整体替换（入口 mapMatchReady 不变）。
+//     偏航重算后的新路线：默认桩/演示路径下新路线无几何，会话按"偏航点 → 回连
+//     垂足 → 原路线剩余"合成回连折线（RouteUpdated 时接入，偏航可再次触发）；
+//     真实规划器无几何路径仍如实清空，3 号提供几何后经 deviationSource() 注入。
 //     详见 docs/navigation-session-integration.md 第 4 节。
 //   - 所有权：状态机、桥、Mock 源由会话拥有；外部定位源不取得所有权（契约 ②）；
 //     经 usePlanner() 注入的规划器所有权随桥回收。
@@ -77,12 +82,20 @@ public:
     //   ① RouteTrackBuilder 等距采样 → 回放轨迹（模拟定位）；
     //   ② GuidanceRoutePlanner 折线注入 → 规划结果回流时由 GuidanceGenerator
     //      生成真实转向引导（替换 stub 的出发/到达两条占位指令）。
-    // 默认规划器路径下即得"路线 → 模拟定位 → 状态机 → 真实引导"全链路。
-    // 折线为一次性注入（首次规划回流消费后失效；偏航重算/新开程不再用旧折线
-    // 注入——每条新路线须重新走本重载，2026-12-02 修复）。
+    // 默认规划器路径下即得"路线 → 模拟定位 → 状态机 → 真实引导 → 到达"全链路
+    // （沿程/偏离证据由内置投影源自动应答，2026-12-03 二次修复）。
+    // 折线为一次性注入（首次规划回流消费后失效；偏航重算由会话合成回连折线
+    // ——偏航可多次触发；新开程不再用旧折线注入，每条新路线须重新走本重载，
+    // 2026-12-02 修复）。
     // 折线非法（<2 点/非 WGS84/越界）返回 0。
     std::uint64_t startSimulated(const p1::contracts::RoutePlanRequest& request,
                                  const std::vector<p1::contracts::GeoCoordinate>& routePolyline);
+    // 自备轨迹 + 折线注入：折线仍为引导注入与偏离量/沿程基准，轨迹由调用方
+    // 提供（含偏离段，用于偏航→重算→回归/再次偏航场景的演示与测试）。
+    // 轨迹空时退化为上一重载（折线采样自建轨迹）。折线/轨迹非法返回 0。
+    std::uint64_t startSimulated(const p1::contracts::RoutePlanRequest& request,
+                                 const std::vector<p1::contracts::GeoCoordinate>& routePolyline,
+                                 FixedTrack track);
 
     // ── 导航控制（转发状态机契约方法） ──────────────────────────────────────
     std::uint64_t start(const p1::contracts::RoutePlanRequest& request);
@@ -105,11 +118,13 @@ public:
     // ── 匹配结果回流（3 号 MapMatcher 接线点；原样转发状态机） ─────────────
     void mapMatchReady(const p1::contracts::MapMatchResult& result);
 
-    // ── 内置偏离量源（方案 B 过渡，默认开启） ──────────────────────────────
-    // 开启时：会话以 RouteDeviationCalculator（Boost.Geometry）自动应答状态机的
-    // mapMatchRequested，只填 distanceToRouteM（偏航/回归判定证据）；折线重载
-    // startSimulated 的折线即当前路线。关闭时：不自动应答，完全依赖外部匹配器
-    // （3 号真实 MapMatcher / 脚本化测试匹配器）。无已知路线时不应答（无证据）。
+    // ── 内置偏离量/沿程源（方案 B 过渡，默认开启） ────────────────────────
+    // 开启时：会话以 RouteDeviationCalculator（Boost.Geometry 点到折线投影）
+    // 自动应答状态机的 mapMatchRequested，填 distanceToRouteM（偏航/回归判定
+    // 证据）与 alongRouteDistanceM（引导推进/剩余距离/到达判定证据）；折线重载
+    // startSimulated 的折线即当前路线，偏航重算后自动换装饰器合成的回连折线。
+    // 关闭时：不自动应答，完全依赖外部匹配器（3 号真实 MapMatcher / 脚本化
+    // 测试匹配器）。无已知路线时不应答（无证据）。
     void setBuiltinDeviationEnabled(bool enabled) { builtinDeviation_ = enabled; }
     bool builtinDeviationEnabled() const { return builtinDeviation_; }
 
@@ -121,9 +136,10 @@ public:
 
     // Mock 源高级配置入口（精度阈值、步长等）；External 模式下仍可预配置。
     MockLocationSource* mockSource() { return &mock_; }
-    // 内置偏离量源的路线折线配置入口：自备轨迹/外接定位源偏离路线的场景（含测试）
-    // 用它指定"当前路线"；折线重载 startSimulated 已自动配置同一折线，无需调用。
-    // 3 号真实规划器提供新路线几何后（第 4 次/方案 A 收敛），经同一入口换新折线。
+    // 内置偏离量/沿程源的路线折线配置入口：自备轨迹/外接定位源偏离路线的场景
+    // （含测试）用它指定"当前路线"；折线重载 startSimulated 已自动配置同一折线
+    // 及重算回连折线，无需调用。3 号真实规划器提供新路线几何后（第 4 次/方案 A
+    // 收敛），经同一入口换新折线。
     RouteDeviationCalculator* deviationSource() { return &deviation_; }
 
 signals:
@@ -145,8 +161,12 @@ private:
     GuidanceRoutePlanner* defaultPlanner_ = nullptr;
     QPointer<p1::contracts::LocationSource> externalSource_;
     LocationMode mode_ = LocationMode::Mock;
-    // 方案 B 过渡：内置偏离量计算（点到当前路线折线，见类头注释）。
+    // 方案 B 过渡：内置偏离量/沿程计算（点到当前路线折线投影，见类头注释）。
     RouteDeviationCalculator deviation_;
+    // 本趟路线折线基准（GUI 线程私有）：重算 RouteUpdated 后，若规划器未提供
+    // 新几何，按"偏航点 → 回连垂足 → 原路线剩余"合成回连折线续接证据
+    // （偏航可再次触发，2026-12-03 二次修复）。
+    std::vector<p1::contracts::GeoCoordinate> routeBasis_;
     bool builtinDeviation_ = true;
 };
 

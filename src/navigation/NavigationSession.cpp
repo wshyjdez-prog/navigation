@@ -54,31 +54,48 @@ NavigationSession::NavigationSession(QObject* parent)
     connect(&mock_, &MockLocationSource::replayFinished,
             this, &NavigationSession::replayFinished);
 
-    // ── 内置偏离量源（方案 B 过渡，见头文件说明） ─────────────────────────────
+    // ── 内置偏离量/沿程源（方案 B 过渡，见头文件说明） ───────────────────────
     // ① 自动应答：状态机发出 mapMatchRequested 时，若开启且已知当前路线折线，
-    //    用 RouteDeviationCalculator 算点到折线最近距离并回填 mapMatchReady
-    //    （只填 distanceToRouteM；alongRouteDistanceM 仍由外部匹配器/脚本提供，
-    //    引导推进语义不变）。无已知路线时不应答——状态机按"无证据"处理。
+    //    用 RouteDeviationCalculator 算点到折线投影并回填 mapMatchReady——
+    //    distanceToRouteM（偏航/回归判定）与 alongRouteDistanceM（引导推进/
+    //    剩余距离/到达判定，2026-12-03 二次修复：此前只填横向偏离，真实流程
+    //    无沿程证据，到不了"到达"、剩余距离与转向提示不更新）。无已知路线时
+    //    不应答——状态机按"无证据"处理。
     connect(&controller_, &p1::contracts::NavigationController::mapMatchRequested,
             this, [this](const p1::contracts::MapMatchRequest& request) {
         if (!builtinDeviation_ || !deviation_.hasRoute()) return;
-        const auto deviation = deviation_.deviationM(request.position);
-        if (!deviation.has_value()) return;
+        const auto projection = deviation_.projectOntoRoute(request.position);
+        if (!projection.has_value()) return;
         p1::contracts::MapMatchResult result;
         result.requestId = request.requestId;
         result.locationSeq = request.locationSeq;
-        result.distanceToRouteM = *deviation;
+        result.distanceToRouteM = projection->deviationM;
+        result.alongRouteDistanceM = projection->alongRouteDistanceM;
         controller_.mapMatchReady(result);
     });
-    // ② 路线更换：重算后的新路线（RouteUpdated）在默认桩路径下无几何（折线一次性
-    //    注入已消费，stub 结果只有 geometryRef 引用），旧折线不再是当前路线——
-    //    继续按旧折线算偏离属伪证据，故如实清空（无证据）。3 号真实规划器提供
-    //    几何后（第 4 次/方案 A 收敛点），在同样的位置换新折线。
+    // ② 路线更换：重算后的新路线（RouteUpdated）——默认桩/演示路径下新路线无
+    //    几何，会话按"偏航点 → 回连垂足 → 原路线剩余部分"合成回连折线
+    //    （rerouteConnectBackPolyline，偏航可再次触发，2026-12-03 二次修复：
+    //    此前一律清空，每趟只能检测一次偏航）。合成失败（无基准/基准折线非法）
+    //    时如实清空（无证据）。requestId==0 的 RouteUpdated 为"定位回归路线
+    //    （未重算）"——路线未换，不动偏离量折线。3 号真实规划器提供新路线几何
+    //    后（第 4 次/方案 A 收敛）由调用方重新 setPolyline（新开程路径）或经
+    //    deviationSource()->setRoute() 注入，本合成不再介入。
     connect(&controller_, &p1::contracts::NavigationController::navigationEventOccurred,
             this, [this](const p1::contracts::NavigationEvent& event) {
-        if (event.kind == p1::contracts::NavigationEventKind::RouteUpdated) {
-            deviation_.clearRoute();
+        if (event.kind != p1::contracts::NavigationEventKind::RouteUpdated) return;
+        if (event.requestId == 0) return; // 回归（未重算）：路线未更换
+        if (routeBasis_.size() >= 2) {
+            const auto pos = controller_.snapshot().currentPosition;
+            if (pos.has_value()) {
+                const auto polyline = rerouteConnectBackPolyline(routeBasis_, pos->coordinate);
+                if (deviation_.setRoute(polyline)) {
+                    routeBasis_ = polyline; // 链式更新：下次重算再合成
+                    return;
+                }
+            }
         }
+        deviation_.clearRoute();
     });
 }
 
@@ -110,6 +127,7 @@ std::uint64_t NavigationSession::startSimulated(const RoutePlanRequest& request,
     // 不得注入到新路线，2026-12-02 修复）。折线重载路径不经此处清折线。
     if (defaultPlanner_ != nullptr) defaultPlanner_->clearPolyline();
     deviation_.clearRoute(); // 同口径：旧路线折线不再作为偏离量证据
+    routeBasis_.clear();     // 本趟路线基准失效（重算不再按旧折线合成）
     const std::uint64_t requestId = controller_.start(request);
     if (requestId == 0) return 0;
     mock_.start();
@@ -119,24 +137,37 @@ std::uint64_t NavigationSession::startSimulated(const RoutePlanRequest& request,
 std::uint64_t NavigationSession::startSimulated(
     const RoutePlanRequest& request,
     const std::vector<p1::contracts::GeoCoordinate>& routePolyline) {
+    // 无自备轨迹：折线等距采样自建回放轨迹（见下一重载注释）。
+    return startSimulated(request, routePolyline, FixedTrack{});
+}
+
+std::uint64_t NavigationSession::startSimulated(
+    const RoutePlanRequest& request,
+    const std::vector<p1::contracts::GeoCoordinate>& routePolyline, FixedTrack track) {
     if (mode_ != LocationMode::Mock) return 0;
-    // ① 折线 → 回放轨迹（非法折线直接拒绝，不静默）。
-    const auto track = RouteTrackBuilder::buildFromPolyline(
-        routePolyline, RouteTrackOptions{}, QStringLiteral("route-sim"));
-    if (!track.has_value()) return 0;
+    // ① 折线 → 回放轨迹（自备轨迹为空时；非法折线直接拒绝，不静默——
+    //    自备轨迹路径同样要求折线合法，因为折线是引导与偏离量/沿程的基准）。
+    if (track.frames.empty()) {
+        const auto built = RouteTrackBuilder::buildFromPolyline(
+            routePolyline, RouteTrackOptions{}, QStringLiteral("route-sim"));
+        if (!built.has_value()) return 0;
+        track = *built;
+    }
     // ② 折线 → 引导注入（默认规划器路径；无在途请求时才可设置，与 start 顺序
     //    天然满足：此时回放未启动、规划未发起）。折线为一次性注入（首次规划
-    //    回流消费后失效，见 GuidanceRoutePlanner）。
+    //    回流消费后失效，偏航重算由装饰器合成回连折线，见 GuidanceRoutePlanner）。
     if (defaultPlanner_ == nullptr) return 0; // 已 usePlanner 换真实规划器
     if (bridge_.inFlightCount() != 0 || controller_.currentRequestId() != 0) return 0;
     defaultPlanner_->setPolyline(routePolyline);
-    // 方案 B：同一折线也是内置偏离量计算的"当前路线"（一折线双用途：引导注入
-    // + 偏离量证据；路线被重算替换后经 RouteUpdated 清空，见构造函数 ②）。
+    // 方案 B：同一折线也是内置偏离量/沿程计算的"当前路线"与本趟路线基准
+    // （一折线多用途：引导注入 + 偏离量/沿程证据 + 重算回连合成依据——换路线
+    // 后经 RouteUpdated 由会话合成回连折线，见构造函数 ②）。
     deviation_.setRoute(routePolyline);
+    routeBasis_ = routePolyline;
     // ③ 内联开程（不走会清折线的 FixedTrack 重载）：装载轨迹 → start → 回放。
-    if (!track->frames.empty()) {
+    if (!track.frames.empty()) {
         if (mockRunning(mock_)) return 0;
-        if (!mock_.setTrack(*track)) return 0;
+        if (!mock_.setTrack(track)) return 0;
     }
     const std::uint64_t requestId = controller_.start(request);
     if (requestId == 0) {
@@ -151,6 +182,7 @@ std::uint64_t NavigationSession::start(const RoutePlanRequest& request) {
     // 与 startSimulated(FixedTrack) 同口径：新开程 = 新路线，旧折线不得注入。
     if (defaultPlanner_ != nullptr) defaultPlanner_->clearPolyline();
     deviation_.clearRoute();
+    routeBasis_.clear();
     return controller_.start(request);
 }
 
