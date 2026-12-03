@@ -73,29 +73,27 @@ NavigationSession::NavigationSession(QObject* parent)
         result.alongRouteDistanceM = projection->alongRouteDistanceM;
         controller_.mapMatchReady(result);
     });
-    // ② 路线更换：重算后的新路线（RouteUpdated）——默认桩/演示路径下新路线无
-    //    几何，会话按"偏航点 → 回连垂足 → 原路线剩余部分"合成回连折线
-    //    （rerouteConnectBackPolyline，偏航可再次触发，2026-12-03 二次修复：
-    //    此前一律清空，每趟只能检测一次偏航）。合成失败（无基准/基准折线非法）
-    //    时如实清空（无证据）。requestId==0 的 RouteUpdated 为"定位回归路线
-    //    （未重算）"——路线未换，不动偏离量折线。3 号真实规划器提供新路线几何
-    //    后（第 4 次/方案 A 收敛）由调用方重新 setPolyline（新开程路径）或经
-    //    deviationSource()->setRoute() 注入，本合成不再介入。
+    // ② 偏航重算的几何连续性（2026-12-03 二次修复，再修 ③）：偏航触发重算时，
+    //    默认桩/演示路径下的规划器本身返回的路线无几何（stub 只有起终点直线）。
+    //    会话在 **RerouteRequested 时**（规划结果回来之前）就按"偏航点 → 回连垂足
+    //    → 原路线剩余部分"合成回连折线（rerouteConnectBackPolyline）并 setPolyline
+    //    交给装饰器——这样重算结果回来时装饰器经折线注入生成**中文引导**，且
+    //    totalDistanceM 按回连折线累计弧长算（与沿程推进同一基准）。此前在
+    //    RouteUpdated 时才合成，状态机 route_ 仍是 stub 直线距离，剩余距离偏小、
+    //    拐弯路线会提前判到达（再修 ③，2026-12-03）。
+    //    合成折线同时接入内置偏离量/沿程源（同一条折线，偏航可再次触发）。
     connect(&controller_, &p1::contracts::NavigationController::navigationEventOccurred,
             this, [this](const p1::contracts::NavigationEvent& event) {
-        if (event.kind != p1::contracts::NavigationEventKind::RouteUpdated) return;
-        if (event.requestId == 0) return; // 回归（未重算）：路线未更换
-        if (routeBasis_.size() >= 2) {
-            const auto pos = controller_.snapshot().currentPosition;
-            if (pos.has_value()) {
-                const auto polyline = rerouteConnectBackPolyline(routeBasis_, pos->coordinate);
-                if (deviation_.setRoute(polyline)) {
-                    routeBasis_ = polyline; // 链式更新：下次重算再合成
-                    return;
-                }
-            }
-        }
-        deviation_.clearRoute();
+        if (event.kind != p1::contracts::NavigationEventKind::RerouteRequested) return;
+        if (!builtinDeviation_ || routeBasis_.size() < 2) return;
+        const auto pos = controller_.snapshot().currentPosition;
+        if (!pos.has_value()) return;
+        const auto polyline = rerouteConnectBackPolyline(routeBasis_, pos->coordinate);
+        if (polyline.size() < 2) return;
+        // 交给装饰器：重算结果回来时经折线注入生成中文引导 + 弧长口径 totalDistanceM。
+        if (defaultPlanner_ != nullptr) defaultPlanner_->setPolyline(polyline);
+        // 内置偏离量/沿程源同步同一折线（偏航可再次触发）。
+        if (deviation_.setRoute(polyline)) routeBasis_ = polyline;
     });
 }
 

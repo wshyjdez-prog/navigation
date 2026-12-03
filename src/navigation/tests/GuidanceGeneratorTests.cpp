@@ -256,15 +256,17 @@ private slots:
         QVERIFY(requestId != 0);
         QVERIFY(waitFor([&] { return session.status() == NavigationStatus::Navigating; }));
 
-        // 引导已注入且被状态机推进：先 Depart，越过 111 m 机动点后 TurnRight。
+        // 引导已注入且被状态机推进：先 Depart，越过 111 m 机动点后 guidanceUpdated
+        // 切到 TurnRight（事件流语义不变）。快照引导学生放下一条未执行——越过
+        // TurnRight 后下一条为"到达目的地"（2026-12-03 再修）。
         QVERIFY(waitFor([&] {
             return !guidanceLog.empty() && guidanceLog.back() == GuidanceKind::TurnRight;
         }));
         QVERIFY(guidanceLog.front() == GuidanceKind::Depart);
         const auto snap = session.snapshot();
         QVERIFY(snap.guidance.has_value());
-        QCOMPARE(snap.guidance->kind, GuidanceKind::TurnRight);
-        QCOMPARE(snap.guidance->text, QStringLiteral("右转"));
+        QCOMPARE(snap.guidance->kind, GuidanceKind::ArriveDestination);
+        QCOMPARE(snap.guidance->text, QStringLiteral("到达目的地"));
         session.stop();
     }
 
