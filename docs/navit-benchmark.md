@@ -123,3 +123,5 @@ project.md / decision_log.md / ai_log.md 的引用与下一步：
 - 2026-12-03：[连续地图匹配高密度路网错路（A/B 试验）](benchmarks/navit/NAVIT-20261203-1-map-matching-01.md)，NAVIT-20261203-1-map-matching-01：新加坡 7 条路线 5752 点，错路率基线 7.17%、A 11.13%、B 3.13%，选定 B 清理后复测 2.64%；每点约 260–290 ms（三者相同）；Navit 无源码，受阻未测。
 - 2026-12-03：[地图页真实定位（GeoClue2）](benchmarks/navit/NAVIT-20261203-1-real-location-01.md)，NAVIT-20261203-1-real-location-01：适配器修正后启动到明确状态约 0.5 s（原 10 s 超时）；本机定位服务关闭未取得真实位置；Navit 0.5.7 无 GeoClue2 插件，不适用。
 - 2026-12-03：[定位到我的位置（GeoClue2 优先，IP 兜底）](benchmarks/navit/NAVIT-20261203-1-locate-me-01.md)，NAVIT-20261203-1-locate-me-01：本机 GeoClue2 被拒后 IP 定位约 1.1 s；Navit 无 IP/GeoClue2 来源，不适用。
+
+- 2026-12-04：[3 号 FMM 资源与连续匹配选型](benchmarks/navit/NAVIT-20261204-3-routing-snap-02.md)，`NAVIT-20261204-3-routing-snap-02`（关联 `NAVIT-20261204-3-routing-snap-01`）。Navit v0.5.7 与固定主线在同源伦敦工作负载补齐各自发布事件、位置坐标和采样 RSS，63 个共同有效定位的坐标差 P50/P95 为 0.279/0.456 m。路线成本、入口与发布消费层以及 RSS 组成不同，记录各自口径；离线批量 FMM/UBODT 不适用。[分支内对标数据](benchmarks/navit/NAVIT-20261204-3-routing-snap-02-data.json)可复算，完整记录留在本地项目归档。

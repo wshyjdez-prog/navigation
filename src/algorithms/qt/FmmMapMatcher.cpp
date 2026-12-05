@@ -1,4 +1,9 @@
 #include "qt/FmmMapMatcher.h"
+#ifdef Q_OS_LINUX
+#include "fmm/ResidentFmmSession.h"
+#endif
+#include <QFileInfo>
+#include <QTemporaryDir>
 #include <QFutureWatcher>
 #include <QPointer>
 #include <QThread>
@@ -17,6 +22,14 @@ bool validWgs84(const contracts::GeoCoordinate& p) {
         p.longitudeDeg >= -180 && p.longitudeDeg <= 180 &&
         p.latitudeDeg >= -90 && p.latitudeDeg <= 90;
 }
+// Attach the transport lifetime to the immutable config already captured by every
+// worker. This keeps the baseline class ABI and leaves no global session registry.
+#ifdef Q_OS_LINUX
+struct ResidentConfigOwner {
+    std::shared_ptr<ResidentFmmSession> session;
+    void operator()(const FmmConfig* config) const { delete config; }
+};
+#endif
 struct WorkResult {
     FmmResult batch;
     std::optional<contracts::GeoCoordinate> matched;
@@ -41,14 +54,34 @@ FmmWindowParameters adaptiveWindowParameters(const FmmAdaptiveError& a,
 
 FmmMapMatcher::FmmMapMatcher(FmmConfig config, FmmCoordinateTransform transform,
                              std::size_t windowSize, QObject* parent)
-    : MapMatcher(parent), config_(std::make_shared<const FmmConfig>(std::move(config))), transform_(std::move(transform)),
-      windowSize_(windowSize) {
+    : FmmMapMatcher(std::move(config),std::move(transform),windowSize,parent,{}) {}
+
+FmmMapMatcher::FmmMapMatcher(FmmConfig config, FmmCoordinateTransform transform,
+                             std::size_t windowSize, QObject* parent,
+                             QString residentExecutable)
+    : MapMatcher(parent), transform_(std::move(transform)), windowSize_(windowSize) {
+#ifdef Q_OS_LINUX
+    if (!residentExecutable.isEmpty()) {
+        auto session = std::make_shared<ResidentFmmSession>(std::move(residentExecutable),config);
+        config_ = std::shared_ptr<const FmmConfig>(new FmmConfig(std::move(config)),
+                                                   ResidentConfigOwner{std::move(session)});
+    } else
+#else
+    Q_UNUSED(residentExecutable);
+#endif
+    {
+        config_ = std::make_shared<const FmmConfig>(std::move(config));
+    }
     // Deep-copy the ID table once. Existing mutable references into the
     // caller's map cannot modify this published config; tasks share it read-only.
     contracts::registerNavigationMetaTypes();
     if (config_->resources) verified_.start();
 }
 FmmMapMatcher::~FmmMapMatcher() {
+#ifdef Q_OS_LINUX
+    if (const auto* resident = std::get_deleter<ResidentConfigOwner>(config_))
+        resident->session->retire();
+#endif
     for (auto& entry : pending_) entry.second->store(true);
     // Watchers disconnect with QObject destruction. Workers own all captures
     // and reap their subprocess before deleting their temporary directory.
@@ -135,7 +168,7 @@ std::uint64_t FmmMapMatcher::requestMatch(const contracts::MapMatchRequest& requ
         watcher->deleteLater();
         deliver(request, std::move(work.batch), work.matched, work.progress, work.snap, flag);
     });
-    watcher->setFuture(QtConcurrent::run([config, transform, positions, reference, flag, audit, snapState, window] {
+    watcher->setFuture(QtConcurrent::run([config, transform, positions, reference, flag, audit, snapState, window, request] {
         WorkResult work;
         work.batch.datasetId = config->datasetId;
         work.batch.dataVersion = config->networkVersion;
@@ -153,7 +186,12 @@ std::uint64_t FmmMapMatcher::requestMatch(const contracts::MapMatchRequest& requ
                 }
                 points.push_back(*point);
             }
-            work.batch = runFmm(*config, points, flag, audit, window);
+#ifdef Q_OS_LINUX
+            if (const auto* resident = std::get_deleter<ResidentConfigOwner>(config))
+                work.batch = runFmmResident(*config, points, flag, audit, window, *resident->session);
+            else
+#endif
+                work.batch = runFmm(*config, points, flag, audit, window);
             if (work.batch.status == FmmStatus::Matched) {
                 auto output = work.batch.projectedPoints.back();
                 std::optional<RouteProgress> snapped;

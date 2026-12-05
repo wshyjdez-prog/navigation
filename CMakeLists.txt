@@ -123,6 +123,10 @@ if(P1_NAVIGATION_REAL_PLANNER)
     set(P1_ALGORITHMS_BUILD_QT_ADAPTER ON CACHE BOOL "" FORCE)
 endif()
 add_subdirectory(src/algorithms)
+if(TARGET p1-fmm-worker)
+    add_dependencies(p1-navigation p1-fmm-worker p1-fmm-guard)
+endif()
+target_compile_definitions(p1_ui PRIVATE "P1_FMM_CACHE_BACKEND_ID=\"${P1_FMM_CACHE_BACKEND_ID}\"")
 # 4 号：位置源契约、固定轨迹读取与 Mock 回放。
 add_subdirectory(src/navigation)
 if(NOT P1_NAVIGATION_REAL_PLANNER OR NOT P1_ALGORITHMS_BUILD_FMM_ADAPTER)
@@ -131,7 +135,7 @@ endif()
 # 1 号：地图匹配后端（FMM fmm/ubodt_gen，tools/build-fmm-backend.sh 构建）的默认位置。
 # 应用按 环境变量 → ../libexec → 本目录 → PATH 查找；未找到时地图页导航会提示并无法地图匹配。
 set(P1_FMM_BACKEND_DIR "" CACHE PATH "Directory holding the FMM fmm and ubodt_gen programs used by the app")
-if(NOT P1_FMM_BACKEND_DIR AND P1_FMM_EXECUTABLE)
+if(NOT P1_FMM_BACKEND_DIR AND P1_FMM_EXECUTABLE AND NOT TARGET p1-fmm-worker)
     get_filename_component(p1_fmm_default_dir "${P1_FMM_EXECUTABLE}" DIRECTORY)
     set(P1_FMM_BACKEND_DIR "${p1_fmm_default_dir}" CACHE PATH "Directory holding the FMM fmm and ubodt_gen programs used by the app" FORCE)
 endif()
@@ -165,6 +169,9 @@ if(BUILD_TESTING)
 
     qt_add_executable(p1-live-navigation-tests tests/LiveNavigationTests.cpp)
     target_link_libraries(p1-live-navigation-tests PRIVATE p1_ui p1_navigation Qt6::Test)
+    if(TARGET p1-fmm-worker)
+        add_dependencies(p1-live-navigation-tests p1-fmm-worker p1-fmm-guard)
+    endif()
     add_test(NAME member3-live-geometry COMMAND p1-live-navigation-tests routeGeometry invalidStart
         adaptiveMatchError routeSnapPrior)
     # 1 号：定位到我的位置（GeoClue2 优先，IP 定位兜底；测试源 + 本地 JSON，不联网）。
@@ -175,7 +182,7 @@ if(BUILD_TESTING)
     endif()
     if(UNIX AND P1_FMM_EXECUTABLE AND EXISTS "${P1_UBODT_EXECUTABLE}")
         add_test(NAME member3-live-fmm COMMAND p1-live-navigation-tests replayWindowAndGap
-            deviationAndReroute rerouteStartsOnCurrentEdge unreachableCooldown recoverBackends stopWithWorkInFlight missingBackendRecovers)
+            deviationAndReroute rerouteStartsOnCurrentEdge reroutePublishesCurrentMatchBeforeRequest unreachableCooldown recoverBackends stopWithWorkInFlight missingBackendRecovers)
         add_test(NAME member3-live-fix-regressions COMMAND p1-live-navigation-tests
             gapAndStaleRegression missingDbfRegression movingCandidate incomingEdgeRemainsOnRoute
             cancelledRerouteRetainsPhysicalSlot

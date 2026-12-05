@@ -1,4 +1,7 @@
 #include "NavigationWorkflow.h"
+#ifdef Q_OS_LINUX
+#include "MatchingAssetCache.h"
+#endif
 #include "NavigationRuntime.h"
 #include "contracts/ImportedDataset.h"
 #include "data/osmx/OsmxParser.h"
@@ -56,7 +59,7 @@ QString backend(const QString& name) {
 // Minimal ESRI PolyLine writer for the selected FMM loader. Three numeric ID
 // fields; two projected metre coordinates per directed edge. No GDAL dependency
 // leaks into the application. Files are ephemeral, owned by the matching task.
-void writeShape(const algorithms::model::GraphData& graph,const QString& stem,const std::shared_ptr<std::atomic_bool>& c) {
+void writeShape(const algorithms::model::GraphData& graph,const QString& stem,const MatchingPreparation& prep) {
     if (graph.edges.size() > std::size_t((std::numeric_limits<qint32>::max() - 50) / 44))
         throw std::runtime_error("FMM 路网超过 Shapefile 记录容量");
     const auto count=int(graph.edges.size());
@@ -87,7 +90,7 @@ void writeShape(const algorithms::model::GraphData& graph,const QString& stem,co
     h[128]=13;
     writeDbf(h);
     for(int i=0;i<count;++i) {
-        if(i%1024==0) check(c);
+        if(i%1024==0) prep.check();
         const auto& e=graph.edges[size_t(i)]; const auto& a=e.geometry.front(); const auto& b=e.geometry.back();
         s.setByteOrder(QDataStream::BigEndian); s<<qint32(i+1)<<qint32(40);
         s.setByteOrder(QDataStream::LittleEndian); s<<qint32(3)<<std::min(a.x_m,b.x_m)<<std::min(a.y_m,b.y_m)
@@ -105,6 +108,27 @@ void writeShape(const algorithms::model::GraphData& graph,const QString& stem,co
     if(!shp.flush()||!shx.flush()||!dbf.flush() || s.status()!=QDataStream::Ok || x.status()!=QDataStream::Ok)
         throw std::runtime_error("写入临时路网失败");
 }
+#ifdef Q_OS_LINUX
+void generateUbodt(const QString& executable,const QString& stem,const QString& output,
+                   const MatchingPreparation& prep, int ubodtDeltaM, qint64 byteLimit,
+                   algorithms::managed::Lease staging) {
+    prep.check();
+    const auto child = algorithms::managed::run(executable,
+        {"--network",stem+".shp","--network_id","id","--source","source","--target","target",
+         "--output",output,"--delta",QString::number(ubodtDeltaM),"--log_level","4"},
+        {},prep.deadline,prep.token,std::move(staging),byteLimit);
+    prep.check();
+    if (child.outcome == algorithms::managed::Outcome::TimedOut)
+        throw MatchingNetworkError(algorithms::FmmStatus::TimedOut,child.message);
+    if (child.outcome == algorithms::managed::Outcome::Cancelled)
+        throw MatchingNetworkError(algorithms::FmmStatus::Cancelled,child.message);
+    if (child.outcome != algorithms::managed::Outcome::Finished || !child.exitedNormally ||
+        child.exitCode != 0 || !QFileInfo::exists(output) || QFileInfo(output).size()==0)
+        throw MatchingNetworkError(algorithms::FmmStatus::ExecutionFailed,
+            "UBODT 生成失败："+child.message+QString::fromUtf8(child.log).right(800));
+}
+
+#else
 void generateUbodt(const QString& executable,const QString& stem,const QString& output,
                    const std::shared_ptr<std::atomic_bool>& c, int ubodtDeltaM) {
     QProcess p; p.setProcessChannelMode(QProcess::MergedChannels);
@@ -124,6 +148,8 @@ void generateUbodt(const QString& executable,const QString& stem,const QString& 
             "UBODT 生成失败："+QString::fromUtf8(log+p.readAll()).right(800));
 }
 
+#endif
+
 void requireAsset(bool ok, const QString& reason) {
     if (!ok) throw MatchingNetworkError(algorithms::FmmStatus::InvalidConfiguration, reason);
 }
@@ -132,7 +158,7 @@ void requireAsset(bool ok, const QString& reason) {
 // UBODT indexes correspond to OGR record order and first encounter of each node.
 std::shared_ptr<const algorithms::FmmResourceSeal> sealMatchingAssets(
     const QString& stem, const QString& table, const algorithms::model::GraphData& graph,
-    const algorithms::Cancellation& token, int ubodtDeltaM) {
+    const MatchingPreparation& prep, int ubodtDeltaM) {
     auto seal = std::make_shared<algorithms::FmmResourceSeal>();
     const std::array<QString, 4> paths{stem + ".shp", stem + ".shx", stem + ".dbf", table};
     const qint64 count = qint64(graph.edges.size());
@@ -184,7 +210,7 @@ std::shared_ptr<const algorithms::FmmResourceSeal> sealMatchingAssets(
     std::unordered_set<quint64> edgeIds;
     indexed.reserve(graph.edges.size());
     for (std::size_t i = 0; i < graph.edges.size(); ++i) {
-        if (i % 1024 == 0) check(token);
+        if (i % 1024 == 0) prep.check();
         const auto& edge = graph.edges[i];
         const auto shape = exact(shp, shpSha, 88);
         const auto index = exact(shx, shxSha, 8);
@@ -220,7 +246,7 @@ std::shared_ptr<const algorithms::FmmResourceSeal> sealMatchingAssets(
     }
     std::size_t rows = 0;
     while (!ubodt.atEnd()) {
-        if (rows++ % 1024 == 0) check(token);
+        if (rows++ % 1024 == 0) prep.check();
         const auto raw = ubodt.readLine(512);
         const auto fields = raw.trimmed().split(';');
         requireAsset(raw.endsWith('\n') && fields.size() == 6, QStringLiteral("UBODT 残行或字段数无效"));
@@ -256,7 +282,7 @@ std::shared_ptr<const algorithms::FmmResourceSeal> sealMatchingAssets(
             QStringLiteral("资源在首发校验期间变化"));
         entry.sha256 = hashes[i];
     }
-    check(token);
+    prep.check();
     return seal;
 }
 
@@ -291,6 +317,8 @@ QString NavigationWorkflow::matchingBackendProblem() {
 MatchingNetwork prepareMatchingNetwork(const RoadNetwork& network, const algorithms::model::GraphData& graph,
     const QString& version, const algorithms::Cancellation& token, const QString& fmm,
     const QString& ubodt, int timeoutMs, int ubodtDeltaM) {
+    const MatchingPreparation prep(token, 180000);
+    prep.check();
     if (ubodtDeltaM <= 0) throw MatchingNetworkError(algorithms::FmmStatus::InvalidConfiguration, "UBODT 阈值必须为正");
     const QString matcher = fmm.isEmpty() ? backend("fmm") : fmm;
     const QString generator = ubodt.isEmpty() ? backend("ubodt_gen") : ubodt;
@@ -301,31 +329,51 @@ MatchingNetwork prepareMatchingNetwork(const RoadNetwork& network, const algorit
     }
     if (!network.roads || graph.edges.empty() || version.isEmpty())
         throw MatchingNetworkError(algorithms::FmmStatus::InvalidConfiguration, "匹配路网无有效版本或有向边");
-    check(token);
+    prep.check();
     MatchingNetwork result;
+    auto& config = result.config;
+    config.executable = matcher;
+    config.datasetId = network.roads->info().datasetId;
+    config.networkVersion = config.ubodtNetworkVersion = version;
+    config.coordinateDefinition = QString::fromStdString(graph.metadata.frame.definition);
+    config.timeoutMs = timeoutMs;
+    config.collectLoadTiming = true;
+#ifdef Q_OS_LINUX
+    auto build = [&](const QString& directory,qint64 limit,algorithms::managed::Lease staging) {
+        QDir dir(directory);
+        const auto stem = dir.filePath("network");
+        const auto table = dir.filePath("ubodt.csv");
+        QElapsedTimer timer; timer.start();
+        writeShape(graph,stem,prep);
+        result.exportMs = timer.nsecsElapsed()/1e6;
+        timer.restart();
+        generateUbodt(generator,stem,table,prep,ubodtDeltaM,limit,std::move(staging));
+        result.ubodtMs = timer.nsecsElapsed()/1e6;
+
+        return sealMatchingAssets(stem,table,graph,prep,ubodtDeltaM);
+    };
+    const auto cacheRoot = fmmcache::cachePath();
+    const auto key = fmmcache::compatibilityKey(network,graph,version,matcher,generator,ubodtDeltaM,prep);
+    config.resources = fmmcache::Cache(cacheRoot).acquire(
+        key,330+133*qint64(graph.edges.size()),qint64(graph.nodes.size()),prep,build);
+#else
     result.files = std::make_shared<QTemporaryDir>();
     if (!result.files->isValid()) throw std::runtime_error("临时目录创建失败");
     const auto stem = result.files->filePath("network");
     const auto table = result.files->filePath("ubodt.csv");
     QElapsedTimer timer;
     timer.start();
-    writeShape(graph, stem, token);
+    writeShape(graph, stem, prep);
     result.exportMs = timer.nsecsElapsed()/1e6;
     timer.restart();
     generateUbodt(generator, stem, table, token, ubodtDeltaM);
     result.ubodtMs = timer.nsecsElapsed()/1e6;
-    auto& config = result.config;
-    config.executable = matcher;
-    config.networkFile = stem + ".shp";
-    config.ubodtFile = table;
-    config.datasetId = network.roads->info().datasetId;
-    config.networkVersion = config.ubodtNetworkVersion = version;
-    config.coordinateDefinition = QString::fromStdString(graph.metadata.frame.definition);
-    config.timeoutMs = timeoutMs;
-    config.collectLoadTiming = true;
-    config.resources = sealMatchingAssets(stem, table, graph, token, ubodtDeltaM);
+    config.resources = sealMatchingAssets(stem, table, graph, prep, ubodtDeltaM);
+#endif
+    config.networkFile = (*config.resources)[0].path;
+    config.ubodtFile = (*config.resources)[3].path;
     for (std::size_t i = 0; i < graph.edges.size(); ++i) {
-        if (i % 1024 == 0) check(token);
+        if (i % 1024 == 0) prep.check();
         const auto id = graph.edges[i].id;
         config.p0EdgeIds.emplace(qint64(id.value), id);
     }

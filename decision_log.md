@@ -1185,3 +1185,14 @@ Windows Qt 6.12 Release 预检中 A 相对 B 的中位耗时低约 3.0%，P95 �
 - 提前播报时机：离路口 200 m/50 m 各播一次属后续与 1 号对齐事项（本轮最小改动只保证信号/快照一致、距离相对、拐点前发转向），未在本轮实现，待 1 号商定由状态机按距离阈值再发还是语音侧按快照判断。
 - 验证：VM 构建 0 错误 0 警告；全量 CTest **30/30**（136.95s）；`navigation-state` 32/32、`navigation-guidance` 15/15（含重写 `sessionPolylineDrivesGuidance`：拐点前发右转+正距离、走过拐点发到达、快照与信号一致）、`navigation-session` 14/14。
 - 记录：本节；project.md 进度表 2026-12-03 追加本条。
+
+### DEC-20261204-3-fmm-stage04c · 第四次作业 FMM 资源与连续匹配选型
+
+- 日期和负责人：2026-12-04（北京时间），3 号组员。状态：已选方案 C，Stage 05 技术候选独立审核 PASS WITH NOTES，Stage 05F 完成安装与交付收尾。
+- 用户确认原文：“用户已确认选择通过 Stage 04C 独立审核的组合方案 C，作为第四次作业的最终生产方案。”
+- 基线 `5c96bac29be53d924b1144f3cd8711a86f8a519d`，外部 FMM `19ef34e1f57ff2f2484231aa0d01dfffea986ec1`。A-F2 通过持久资源缓存消除重复建表，B-F2 + Stage 03F 通过常驻 Worker 消除逐窗装载，C 同时保留两项能力。A、B 源码和数据留在历史实验档案，交付候选使用 C。
+- Stage 04C 独立审核 PASS WITH NOTES，四方案伦敦 200 m Release 矩阵 32/32。C 热批量 P50 319.02 ms、跨会话准备 11.34 ms，30 Hz 展示 P50/P95 1.71/5.89 ms，排空后 RSS P50 89.05 MiB。冷首窗和空闲 RSS 成本已随选型保留。关键指标纳入 [分支内 FMM 数据](docs/verification/member3-fmm-evidence.json)，候选源码冻结及完整审核记录留在本地项目归档。
+- 正式候选保留批量真实 CLI、连续真实 Worker、目录租约、出错回收及 Stage 03F 退出收尾。实验探针与故障开关退出正常构建。压力结果和复现边界见 [交付实测](docs/verification/member3-fmm-release.md)，完整记录留在本地项目归档。
+- Navit 登记 `NAVIT-20261204-3-routing-snap-02`，关联 `NAVIT-20261204-3-routing-snap-01`。正式 G6 联调状态独立登记。
+- 交付复验记录：最终 Release 正常安装。根工程首轮 35/36，新增事件用例重新生成 Qt 测试目标后复验通过，独立算法 6/6。200 m 热批量零重复建表。1 km 330 s 会话一次装载，进程树峰值 103.15 MiB，换图和退出完成资源结算。该结果已通过 Stage 05 独立审核，AI 使用日志 48。
+- 2026-12-05 收尾通过。固定 main 的真实 Git 对象已恢复，交付补丁在独立本地分支通过核验。安装态主窗口通过批量、连续匹配及正常停退。正式使用方式及现有性能依据见 [3 号交付实测](docs/verification/member3-fmm-release.md)。C 的算法及资源设计沿用 Stage 05 版本。正式源码、说明与必要证据通过 GitHub 个人交付分支交付。
