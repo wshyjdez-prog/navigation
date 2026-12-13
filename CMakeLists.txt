@@ -125,6 +125,12 @@ endif()
 add_subdirectory(src/algorithms)
 # 4 号：位置源契约、固定轨迹读取与 Mock 回放。
 add_subdirectory(src/navigation)
+# 4 号（第 4 次作业）：G6 导航引擎 HTTP 客户端适配层。
+# 默认关闭——需要 G6 服务在线才参与构建/联调；接入时 -DP1_BUILD_G6_CLIENT=ON。
+option(P1_BUILD_G6_CLIENT "Build the G6 navigation HTTP client adapter (member 4, assignment 4)" OFF)
+if(P1_BUILD_G6_CLIENT)
+    add_subdirectory(src/pal/g6)
+endif()
 if(NOT P1_NAVIGATION_REAL_PLANNER OR NOT P1_ALGORITHMS_BUILD_FMM_ADAPTER)
     message(FATAL_ERROR "The business workflow requires the selected A* and FMM adapters")
 endif()
