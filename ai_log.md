@@ -51,6 +51,7 @@
 | 45 | 4 | WorkBuddy 桌面应用 | GLM-5.3 | Agent 模式对话、开源算法适用性梳理、代码与测试实现、git/REST API 开 PR 并合并、SSH 驱动虚拟机构建/CTest | 转向引导生成（GuidanceGenerator/GuidanceRoutePlanner/折线重载，DEC-20261202-4-guidance-01）；PR #22 合入 main |
 | 46 | 4 | WorkBuddy 桌面应用 | GLM-5.3 | Agent 模式对话、第三方分析逐条源码核对、代码修复与测试、SSH 驱动虚拟机构建/CTest | 第三方核对四项修复（usePlanner 替换语义/短段真并段/折线一次性注入/轨迹弧长与帧字段）；记录补录（阈值确认原文、X06 DEC、我的理解格式） |
 | 47 | 4 | WorkBuddy 桌面应用 | GLM-5.3 | Agent 模式对话、第三方分析核对、VM 复测与基准运行、git/REST API 开 PR 并合并 | 三项修复：进度表 12-02 更新、Navit 报告原始数据落盘与基线自洽（d1e4f80 复测）、route-bench 分支入库（PR #26，DEC-20261202-4-route-bench-01） |
+| 48 | 4 | WorkBuddy 桌面应用 | 具体模型及应用版本未记录 | Agent 模式对话、G6 接口包解压泛读、G6Service 9 项验收 + 新版 fusion 三场景验证、代码编写、VirtualBox SSH 驱动虚拟机 cmake/ninja 编译与端到端联调、git push main | 第四次作业 G6 导航引擎接入：G6NavigationClient 适配层（实现 NavigationController）+ 字段映射文档 + 联调报告；提交 0ca8054 直接推 main（后续 9eb74dc 补进度表、本轮修复 stop/静默/failed/引导去重/超时等缺陷） |
 
 ## 1. AI使用详情
 

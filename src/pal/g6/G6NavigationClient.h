@@ -110,9 +110,9 @@ public:
     void cancelReroute(const QString& confirmationId);
 
 private slots:
-    void onSessionCreated();       // 201 建会话成功
-    void onSnapshotFetched();      // 快照拉取成功 → 映射并发信号
-    void onActionFinished();       // actions 结果
+    void onSessionCreated(std::uint64_t navGen);       // 201 建会话成功（navGen 为发起时会话代际）
+    void onSnapshotFetched(std::uint64_t navGen);      // 快照回调（核对会话代际 + 停止静默）
+    void onActionFinished(std::uint64_t navGen);       // actions 回调（核对会话代际）
     void pollSnapshot();           // 定时轮询快照
 
 private:
@@ -147,9 +147,10 @@ private:
     QString token_;
 
     // 会话状态
-    QString sessionId_;          // G6 会话 ID
+    QString sessionId_;                // G6 会话 ID
     std::uint64_t navigationId_ = 0;   // P1 侧会话标识（每次 start 递增）
     std::uint64_t currentRequestId_ = 0;
+    std::uint64_t g6EngineSession_ = 0; // G6 快照 engine_session（映射 navigationId，见字段映射）
 
     // 最新映射后的本地视图
     contracts::NavigationSnapshot snap_;
@@ -161,6 +162,19 @@ private:
 
     // 起始墙钟（相对时间戳 → Unix ms 换算基准，映射表待确认项 3）
     std::int64_t sessionStartWallMs_ = 0;
+
+    // 引导去重：G6 maneuver.id（turn:N）→ 本地单调 index 的映射，及当前已播 index
+    QString currentManeuverId_;
+    std::uint32_t nextGuidanceIndex_ = 0;
+
+    // 当前路线 id（用于检测 immediate 重算漏采 OffRoute 时仍发 RouteUpdated）
+    QString currentRouteId_;
+
+    // 在途请求计数（防堆积）
+    int pendingRequests_ = 0;
+
+    // 停止后静默标志：stop() 后到下一次 start() 前，所有在途回调一律丢弃
+    bool stopped_ = true;
 };
 
 } // namespace p1::pal::g6

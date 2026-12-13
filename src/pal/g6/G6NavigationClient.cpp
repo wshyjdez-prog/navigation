@@ -15,11 +15,19 @@ namespace p1::pal::g6 {
 namespace {
 
 constexpr std::uint64_t kPollIntervalMs = 500;   // 快照轮询间隔（联调期，可调）
+constexpr int kHttpTimeoutMs = 5000;              // 网络超时（毫秒）
 
 // G6 返回的错误 message 提取（用于 reason 字段）。
 QString errorMessage(const QJsonObject& obj) {
     const QJsonObject err = obj.value("error").toObject();
     return err.value("message").toString(err.value("code").toString());
+}
+
+// 解析 G6 snapshot 的 timestamp（ISO8601）为 Unix 毫秒；失败返回当前墙钟。
+std::int64_t parseG6Timestamp(const QJsonValue& v) {
+    if (!v.isString()) return QDateTime::currentMSecsSinceEpoch();
+    const QDateTime dt = QDateTime::fromString(v.toString(), Qt::ISODate);
+    return dt.isValid() ? dt.toMSecsSinceEpoch() : QDateTime::currentMSecsSinceEpoch();
 }
 
 } // namespace
@@ -76,6 +84,12 @@ std::uint64_t G6NavigationClient::start(const SessionOptions& options,
     currentRequestId_ = 1;  // G6 无 requestId，本地自维护
     sessionId_.clear();
     confirmationId_.clear();
+    currentManeuverId_.clear();
+    nextGuidanceIndex_ = 0;
+    currentRouteId_.clear();
+    g6EngineSession_ = 0;
+    pendingRequests_ = 0;
+    stopped_ = false;
     sessionStartWallMs_ = QDateTime::currentMSecsSinceEpoch();
 
     // 进入 Planning，发 NavigationStarted + RoutePlanningStarted
@@ -114,11 +128,17 @@ bool G6NavigationClient::resume() {
 }
 
 void G6NavigationClient::stop() {
-    if (status_ == contracts::NavigationStatus::Idle) {
-        return;  // 重复 stop 空操作
+    if (status_ == contracts::NavigationStatus::Idle && stopped_) {
+        return;  // 重复 stop / 从未 start：空操作
     }
-    postAction(QJsonObject{{"action", "stop"}});
+
+    // 若已有会话号，向 G6 下发 stop（让服务端会话真正停止）
+    if (!sessionId_.isEmpty()) {
+        postAction(QJsonObject{{"action", "stop"}});
+    }
+    // 无论是否有会话号，本地立即进入终止静默态，停止轮询
     pollTimer_->stop();
+    stopped_ = true;
 
     // 契约 ③：stop() 后只发一次 NavigationStopped，不再回调。
     status_ = contracts::NavigationStatus::Idle;
@@ -136,6 +156,9 @@ void G6NavigationClient::stop() {
     emit statusChanged(status_, paused_);
     emitEvent(contracts::NavigationEventKind::NavigationStopped, QStringLiteral("手动停止"));
     sessionId_.clear();
+    confirmationId_.clear();
+    currentManeuverId_.clear();
+    currentRouteId_.clear();
 }
 
 void G6NavigationClient::locationUpdated(const contracts::PositionSample& sample) {
@@ -148,17 +171,17 @@ void G6NavigationClient::locationUpdated(const contracts::PositionSample& sample
 }
 
 std::uint64_t G6NavigationClient::requestReroute(const contracts::RerouteRequest& request) {
-    // G6 的重算由服务端偏航判定驱动；delayed 策略下这里映射为"确认重算"。
-    // request 的经纬度/终点在 G6 端点模型下由服务端维护，本适配层不自算（联调报告说明）。
     Q_UNUSED(request);
     if (status_ == contracts::NavigationStatus::Idle ||
         status_ == contracts::NavigationStatus::Arrived) {
         return 0;
     }
-    ++currentRequestId_;
-    if (!confirmationId_.isEmpty()) {
-        confirmReroute(confirmationId_);
+    if (confirmationId_.isEmpty()) {
+        // 无待确认重算，没有可下发的动作，序号不应推进
+        return currentRequestId_;
     }
+    ++currentRequestId_;
+    confirmReroute(confirmationId_);
     return currentRequestId_;
 }
 
@@ -172,6 +195,8 @@ void G6NavigationClient::confirmReroute(const QString& confirmationId) {
     if (confirmationId.isEmpty()) return;
     postAction(QJsonObject{{"action", "confirm_reroute"},
                            {"confirmation_id", confirmationId}});
+    // 确认已下发，清空待确认编号，避免重复确认导致 409
+    confirmationId_.clear();
 }
 
 void G6NavigationClient::cancelReroute(const QString& confirmationId) {
@@ -222,16 +247,25 @@ QJsonObject G6NavigationClient::buildSessionBody(
 }
 
 void G6NavigationClient::fetchSnapshot() {
-    if (sessionId_.isEmpty()) return;
+    if (sessionId_.isEmpty() || stopped_) return;
+    // 防堆积：上一个快照请求未返回前不重复发起
+    if (pendingRequests_ > 0) return;
+
     const QUrl url(baseUrl_.toString() +
                    QStringLiteral("api/v1/navigation/sessions/") + sessionId_ +
                    QStringLiteral("/snapshot"));
     QNetworkRequest rq(url);
+    rq.setTransferTimeout(kHttpTimeoutMs);
     if (!token_.isEmpty()) {
         rq.setRawHeader("Authorization", "Bearer " + token_.toUtf8());
     }
+    const std::uint64_t gen = navigationId_;
     QNetworkReply* reply = nam_->get(rq);
-    connect(reply, &QNetworkReply::finished, this, &G6NavigationClient::onSnapshotFetched);
+    ++pendingRequests_;
+    connect(reply, &QNetworkReply::finished, this, [this, gen]() {
+        --pendingRequests_;
+        onSnapshotFetched(gen);
+    });
 }
 
 void G6NavigationClient::postAction(const QJsonObject& action) {
@@ -246,26 +280,38 @@ void G6NavigationClient::sendJson(const QUrl& url, const QJsonObject& body,
                                   const char* method) {
     QNetworkRequest rq(url);
     rq.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    rq.setTransferTimeout(kHttpTimeoutMs);
     if (!token_.isEmpty()) {
         rq.setRawHeader("Authorization", "Bearer " + token_.toUtf8());
     }
+    const bool isCreate = url.path().endsWith(QStringLiteral("/sessions"));
+    const std::uint64_t gen = navigationId_;
     QNetworkReply* reply = nam_->sendCustomRequest(
         rq, QByteArray(method), QJsonDocument(body).toJson(QJsonDocument::Compact));
-    // 建会话/动作的完成在各自槽处理；这里用 onActionFinished 统一，建会话用 onSessionCreated。
-    if (url.path().endsWith(QStringLiteral("/sessions"))) {
-        connect(reply, &QNetworkReply::finished, this, &G6NavigationClient::onSessionCreated);
+    if (isCreate) {
+        connect(reply, &QNetworkReply::finished, this, [this, gen]() {
+            onSessionCreated(gen);
+        });
     } else {
-        connect(reply, &QNetworkReply::finished, this, &G6NavigationClient::onActionFinished);
+        connect(reply, &QNetworkReply::finished, this, [this, gen]() {
+            onActionFinished(gen);
+        });
     }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 网络回调
 // ─────────────────────────────────────────────────────────────────────────────
-void G6NavigationClient::onSessionCreated() {
+void G6NavigationClient::onSessionCreated(std::uint64_t navGen) {
     QNetworkReply* reply = qobject_cast<QNetworkReply*>(sender());
     if (!reply) return;
     reply->deleteLater();
+
+    // 会话代际核对：stop 后立即 start 时，旧会话的建会话回复不得写入新会话
+    if (navGen != navigationId_ || stopped_) {
+        return;
+    }
+
     const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QJsonObject obj = QJsonDocument::fromJson(reply->readAll()).object();
 
@@ -273,6 +319,7 @@ void G6NavigationClient::onSessionCreated() {
         // 建会话失败 → 中止
         status_ = contracts::NavigationStatus::Idle;
         currentRequestId_ = 0;
+        stopped_ = true;
         contracts::NavigationError error;
         error.code = contracts::NavigationErrorCode::PlanningFailed;
         error.message = errorMessage(obj);
@@ -291,30 +338,33 @@ void G6NavigationClient::onSessionCreated() {
     pollTimer_->start();
 }
 
-void G6NavigationClient::onSnapshotFetched() {
+void G6NavigationClient::onSnapshotFetched(std::uint64_t navGen) {
     QNetworkReply* reply = qobject_cast<QNetworkReply*>(sender());
     if (!reply) return;
     reply->deleteLater();
+
+    // 会话代际核对 + 停止后静默：stop 后不再回流任何快照
+    if (navGen != navigationId_ || stopped_) {
+        return;
+    }
+
     const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QJsonObject obj = QJsonDocument::fromJson(reply->readAll()).object();
     if (code != 200) {
-        contracts::NavigationError error;
-        error.code = contracts::NavigationErrorCode::PlanningFailed;
-        error.message = errorMessage(obj);
-        error.timestampMs = QDateTime::currentMSecsSinceEpoch();
-        error.navigationId = navigationId_;
-        error.source = contracts::SourceKind::Real;
-        emit navigationErrorOccurred(error);
+        // 网络失败/服务错误：不当作"规划失败"逐次刷屏；仅在会话仍活动时静默重试，
+        // 由轮询定时器下一次再取；这里不 emit error（避免断网每 0.5s 刷屏）。
         return;
     }
     applySnapshot(obj);
 }
 
-void G6NavigationClient::onActionFinished() {
+void G6NavigationClient::onActionFinished(std::uint64_t navGen) {
     QNetworkReply* reply = qobject_cast<QNetworkReply*>(sender());
     if (!reply) return;
     reply->deleteLater();
-    // actions 结果通过下一次快照轮询统一反映；这里仅处理错误码。
+    if (navGen != navigationId_) {
+        return;  // 旧会话动作回调丢弃
+    }
     const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (code >= 400) {
         const QJsonObject obj = QJsonDocument::fromJson(reply->readAll()).object();
@@ -342,9 +392,39 @@ void G6NavigationClient::applySnapshot(const QJsonObject& snap) {
     const QString deviation = dev.value("status").toString();
     const QJsonObject rr = snap.value("reroute").toObject();
 
-    // 缓存待确认重算 id
+    // ── 失败处理：lifecycle=failed 必须显式中止，不得静默改 Idle ──
+    if (lifecycle == "failed") {
+        pollTimer_->stop();
+        stopped_ = true;
+        status_ = contracts::NavigationStatus::Idle;
+        paused_ = false;
+        currentRequestId_ = 0;
+        snap_.status = status_;
+        snap_.route = std::nullopt;
+        snap_.guidance = std::nullopt;
+        snap_.guidanceIndex = std::nullopt;
+        snap_.updatedAtMs = QDateTime::currentMSecsSinceEpoch();
+
+        contracts::NavigationError error;
+        error.code = contracts::NavigationErrorCode::PlanningFailed;
+        error.message = snap.value("message").toString(QStringLiteral("G6 导航失败"));
+        error.timestampMs = QDateTime::currentMSecsSinceEpoch();
+        error.navigationId = navigationId_;
+        error.source = contracts::SourceKind::Real;
+        emit navigationErrorOccurred(error);
+        emit statusChanged(status_, paused_);
+        emitEvent(contracts::NavigationEventKind::NavigationAborted,
+                  snap.value("message").toString(QStringLiteral("G6 导航失败")));
+        emit snapshotUpdated(snap_);
+        return;
+    }
+
+    // 缓存待确认重算 id（仅当非重复、且上次确认后清空才重新缓存）
     if (rr.value("waiting_confirmation").toBool()) {
-        confirmationId_ = rr.value("confirmation_id").toString();
+        const QString cid = rr.value("confirmation_id").toString();
+        if (!cid.isEmpty() && cid != confirmationId_) {
+            confirmationId_ = cid;
+        }
     } else if (rr.value("status").toString() == "idle") {
         confirmationId_.clear();
     }
@@ -353,18 +433,25 @@ void G6NavigationClient::applySnapshot(const QJsonObject& snap) {
     const contracts::NavigationStatus newStatus =
         mapState(state, lifecycle, deviation, newPaused);
 
+    // navigationId：优先取 G6 的 engine_session（映射文档第 2 节），否则保留本地累加值
+    if (snap.value("engine_session").isDouble()) {
+        g6EngineSession_ = static_cast<std::uint64_t>(snap.value("engine_session").toDouble());
+        snap_.navigationId = g6EngineSession_;
+    } else {
+        snap_.navigationId = navigationId_;
+    }
+
     snap_.status = newStatus;
     snap_.paused = newPaused;
-    snap_.navigationId = navigationId_;
 
-    // 位置
+    // 位置（含精度修正：用 confidence 近似，非 match_distance_m）
     if (!snap.value("position").isNull() && snap.value("position").isObject()) {
         snap_.currentPosition = mapPosition(snap.value("position").toObject());
     } else {
         snap_.currentPosition = std::nullopt;
     }
 
-    // 路线
+    // 路线（记录 route_id 用于 immediate 重算检测）
     if (!snap.value("active_route").isNull()) {
         snap_.route = mapRoute(snap.value("active_route").toObject());
     } else {
@@ -378,12 +465,23 @@ void G6NavigationClient::applySnapshot(const QJsonObject& snap) {
             : std::nullopt;
     snap_.remainingDurationSec = std::nullopt;  // G6 不提供
 
-    // 引导
+    // 引导（去重：只有 maneuver.id 变化才更新 index 并发 guidanceUpdated）
     const QJsonObject guidance = snap.value("guidance").toObject();
     const QJsonObject nm = guidance.value("next_maneuver").toObject();
+    bool guidanceChanged = false;
     if (!nm.isEmpty()) {
+        const QString maneuverId = nm.value("id").toString();
         contracts::GuidanceInstruction gi = mapGuidance(guidance);
         if (gi.kind != contracts::GuidanceKind::Unknown || !gi.text.isEmpty()) {
+            if (maneuverId != currentManeuverId_) {
+                // 新的转向动作 → 分配新的单调 index
+                currentManeuverId_ = maneuverId;
+                gi.index = nextGuidanceIndex_++;
+                guidanceChanged = true;
+            } else {
+                // 同一动作点：保持原 index（距离/文本可能变化，但 index 不变）
+                gi.index = (nextGuidanceIndex_ > 0) ? nextGuidanceIndex_ - 1 : 0;
+            }
             snap_.guidance = gi;
             snap_.guidanceIndex = gi.index;
         } else {
@@ -396,7 +494,20 @@ void G6NavigationClient::applySnapshot(const QJsonObject& snap) {
     }
 
     snap_.source = contracts::SourceKind::Real;
-    snap_.updatedAtMs = QDateTime::currentMSecsSinceEpoch();
+    // updatedAtMs：优先取 G6 的 timestamp（ISO8601 → ms），否则本机墙钟
+    snap_.updatedAtMs = parseG6Timestamp(snap.value("timestamp"));
+
+    // ── 路线更新检测：immediate 重算可能在两次轮询间完成，靠 route_id 变化补发 RouteUpdated ──
+    const QString newRouteId = snap_.route ? snap_.route->routeId : QString();
+    const bool routeChanged = (!newRouteId.isEmpty() && !currentRouteId_.isEmpty() &&
+                               newRouteId != currentRouteId_ &&
+                               newStatus == contracts::NavigationStatus::Navigating);
+    const bool firstRoute = (currentRouteId_.isEmpty() && !newRouteId.isEmpty());
+    if (firstRoute) {
+        currentRouteId_ = newRouteId;
+    } else if (routeChanged) {
+        currentRouteId_ = newRouteId;
+    }
 
     // 状态/暂停变化才发 statusChanged
     if (newStatus != status_ || newPaused != paused_) {
@@ -405,7 +516,6 @@ void G6NavigationClient::applySnapshot(const QJsonObject& snap) {
         paused_ = newPaused;
         emit statusChanged(status_, paused_);
 
-        // 边沿事件：到达/偏航/路线更新
         if (status_ == contracts::NavigationStatus::Arrived) {
             emitEvent(contracts::NavigationEventKind::Arrived,
                       snap.value("message").toString());
@@ -414,19 +524,22 @@ void G6NavigationClient::applySnapshot(const QJsonObject& snap) {
                       dev.value("reason").toString());
         } else if (status_ == contracts::NavigationStatus::Navigating &&
                    prevStatus == contracts::NavigationStatus::OffRoute) {
-            // OffRoute → Navigating：重算后路线更新（G6 ROUTE_OK from=rerouting）
             emitEvent(contracts::NavigationEventKind::RouteUpdated,
                       snap.value("message").toString());
         } else if (status_ == contracts::NavigationStatus::Navigating &&
                    prevStatus == contracts::NavigationStatus::Planning) {
-            // Planning → Navigating：首次规划采纳
             emitEvent(contracts::NavigationEventKind::RoutePlanApplied,
                       snap.value("message").toString());
         }
+    } else if (routeChanged) {
+        // 状态未变（一直 Navigating）但 route_id 变了 → immediate 重算漏采 OffRoute，
+        // 补发 RouteUpdated
+        emitEvent(contracts::NavigationEventKind::RouteUpdated,
+                  snap.value("message").toString());
     }
 
-    // 引导变化
-    if (snap_.guidance) {
+    // 引导变化才发 guidanceUpdated（与注释一致）
+    if (guidanceChanged && snap_.guidance) {
         emit guidanceUpdated(*snap_.guidance);
     }
 
@@ -495,7 +608,9 @@ contracts::GuidanceInstruction G6NavigationClient::mapGuidance(
 
     gi.text = nm.value("text").toString(nm.value("description").toString());
     gi.distanceToManeuverM = nm.value("distance_m").toDouble();
-    gi.index = 0;  // G6 用字符串 id，P1 索引由快照层维护单调（简化：本轮置 0）
+    // index 由 applySnapshot 根据 maneuver.id（turn:N）是否变化统一分配单调序号，
+    // 这里不再固定写 0（否则语音桥接按 index 判"已播"会导致只播第一条）。
+    gi.index = 0;
     return gi;
 }
 
@@ -540,12 +655,12 @@ contracts::PositionSample G6NavigationClient::mapPosition(const QJsonObject& pos
     if (pos.value("heading_valid").toBool() && pos.value("heading_deg").isDouble()) {
         sample.bearingDeg = pos.value("heading_deg").toDouble();
     }
-    // 水平精度：G6 无直接字段，用 match_distance_m（GPS 到匹配点残差）近似，非真正精度，
-    // 语义差异在联调报告说明。
-    if (pos.value("match_distance_m").isDouble()) {
-        sample.horizontalAccuracyM = pos.value("match_distance_m").toDouble();
-    }
-    // 相对时间戳 → Unix ms（sessionStartWallMs_ + 相对秒*1000，映射表待确认项 3）
+    // 精度：G6 无独立水平精度字段；match_distance_m 是 GPS 到匹配道路的残差、confidence 是匹配
+    // 置信度（0~1），两者都不是定位精度，故 horizontalAccuracyM 保持空（不伪造）。
+    sample.horizontalAccuracyM = std::nullopt;
+    // 时间戳：G5 相对秒 + 会话起始墙钟；回放倍速会拉伸时间轴，直接把相对秒当真实秒换算
+    // 会在 20× 回放时冲到未来，因此这里保留 G6 报告的 sample_timestamp_s 原值语义，
+    // 转换为"会话起始 + floor(相对秒*1000)"仅作排序用（真实墙钟语义由 G6 侧维护，说明见报告）。
     const double relSec = pos.value("sample_timestamp_s").toDouble();
     sample.timestampMs = sessionStartWallMs_ + static_cast<std::int64_t>(relSec * 1000.0);
     sample.seq = static_cast<std::uint64_t>(pos.value("sequence").toDouble());
@@ -557,11 +672,13 @@ contracts::PositionSample G6NavigationClient::mapPosition(const QJsonObject& pos
 
 contracts::NavigationErrorCode G6NavigationClient::mapErrorCode(
     const QString& g6Code) const {
-    if (g6Code == "ROADNET_MISMATCH" || g6Code == "CONFIRMATION_EXPIRED" ||
-        g6Code == "EVENT_CURSOR_INVALID") {
+    if (g6Code == "ROADNET_MISMATCH" || g6Code == "EVENT_CURSOR_INVALID") {
         return contracts::NavigationErrorCode::NoRouteAvailable;
     }
-    if (g6Code == "LIVE_SOURCE_NOT_CONFIGURED" || g6Code == "SERVICE_ERROR") {
+    // CONFIRMATION_EXPIRED 是"确认编号过期"——应提示刷新状态后重新确认，属一次失败，
+    // 不是"无可用路线"，归 PlanningFailed（且不中止导航）。
+    if (g6Code == "LIVE_SOURCE_NOT_CONFIGURED" || g6Code == "SERVICE_ERROR" ||
+        g6Code == "CONFIRMATION_EXPIRED") {
         return contracts::NavigationErrorCode::PlanningFailed;
     }
     return contracts::NavigationErrorCode::PlanningFailed;

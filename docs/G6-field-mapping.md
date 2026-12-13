@@ -122,8 +122,8 @@
 | 坐标 | `coordinates` = `[lon, lat]` → `GeoCoordinate`（度，crs=EPSG:4326）| 数组 → 结构体 |
 | 速度 | `speed_mps` | 透传（m/s）|
 | 方向 | `heading_deg`（`heading_valid=false` 时忽略）| 透传（度，正北顺时针）|
-| 时间戳 | `sample_timestamp_s`（相对秒，`sample_time_base=relative`）| 需转 Unix ms（适配层记会话起始墙钟 + 相对秒）|
-| 精度 | `confidence` / `match_distance_m`（横向残差）| G6 无直接水平精度字段，用 `confidence` 近似 |
+| 时间戳 | `sample_timestamp_s`（相对秒，`sample_time_base=relative`）| 需转 Unix ms（适配层记会话起始墙钟 + 相对秒；回放倍速会拉伸时间轴，20× 时相对秒会冲到未来，属已知边界，见报告）|
+| 精度 | G6 无直接水平精度字段 | `horizontalAccuracyM` 保持空（`nullopt`）。`match_distance_m` 是 GPS 到匹配道路残差、`confidence` 是匹配置信度，两者都不是定位精度，不伪造 |
 | seq | `sequence` | 透传 |
 
 > 注意：G6 的 `heading_semantics = matched_road_direction_not_vehicle_heading`（匹配道路方向，非车头朝向）；

@@ -41,6 +41,7 @@
 | `DEC-20261201-1-offline-package-01` | 离线包安装暂存（2 号 StorageAdapter）开源化 / 1 授权，主责 2；X07 未替代 | 已完成（Navit 不适用） | D1 libarchive、D2 OSTree | D1；D2 已清理 | `NAVIT-20261201-1-open-source-swap-01`、AI 日志 34 |
 | `DEC-20261202-1-guidance-maneuver-01` | 导航语音引导的转弯（机动点）识别 / 1（影响 4 引导、5 转向卡） | 已完成（Navit 对标受阻待补） | A 纯几何转角、B 路网拓扑+转角 | B；A、试验开关与试验程序已清理 | project.md 2026-12-02 语音引导记录；AI 日志 37；NAVIT-20261202-1-voice-guidance-01 |
 | `DEC-20261203-1-map-matching-01` | 连续地图匹配（FMM/HMM）在高密度路网的错路 / 1 授权，主责 3，影响 4（偏航判定）、5（车辆显示） | 已完成（Navit 对标受阻待补） | A 参数调整（自适应误差）+扩大候选、B A+输出稳定层 | B（清理后加稳定层 σ 下限 8 m 并复测）；试验开关与试验程序已清理 | project.md 2026-12-03 地图匹配记录；AI 日志 40； `NAVIT-20261203-1-map-matching-01`；试验数据 `docs/benchmarks/trials/DEC-20261203-1-map-matching-01/` |
+| `DEC-20261213-4-g6-integration-01` | G6 导航引擎接入（X06 第 4 次）/ 4 | 已完成（适配层交付；整组端到端/真实 GPS 待后续） | 方案 A 替换为 G6 真实 HTTP 实现、方案 B 继续本组自研状态机（第 3 次已采用） | 方案 A：`G6NavigationClient` 实现 `NavigationController`，消费 G6 HTTP 服务替换自研状态机/偏航/引导；详见 `docs/G6-联调测试报告.md` | project.md 进度表 4 号行；ai_log 对话 48；Navit：不适用（纯 HTTP 客户端适配，无算法选型） |
 
 ### DEC-20261201-1-route-progress-01：偏航距离/沿线里程改用开源几何
 
@@ -1185,3 +1186,15 @@ Windows Qt 6.12 Release 预检中 A 相对 B 的中位耗时低约 3.0%，P95 �
 - 提前播报时机：离路口 200 m/50 m 各播一次属后续与 1 号对齐事项（本轮最小改动只保证信号/快照一致、距离相对、拐点前发转向），未在本轮实现，待 1 号商定由状态机按距离阈值再发还是语音侧按快照判断。
 - 验证：VM 构建 0 错误 0 警告；全量 CTest **30/30**（136.95s）；`navigation-state` 32/32、`navigation-guidance` 15/15（含重写 `sessionPolylineDrivesGuidance`：拐点前发右转+正距离、走过拐点发到达、快照与信号一致）、`navigation-session` 14/14。
 - 记录：本节；project.md 进度表 2026-12-03 追加本条。
+
+### DEC-20261213-4-g6-integration-01：G6 导航引擎接入（X06 第 4 次，方案 A 替换为真实 G6）
+
+- 负责人/日期：4 / 2026-12-13。来源：G6 组交付 HTTP 导航服务（协议 v1），第 3 次作业因 G6 未提供接口按"方案 B 本组实现"（`DEC-20261202-4-x06-01`），第 4 次改为**方案 A：替换为 G6 真实实现**。
+- 选择：
+  - 方案 A：消费 G6 组 HTTP 服务（`/api/v1/navigation/*`），`G6NavigationClient` 实现 `contracts::NavigationController`，替换自研 `NavigationStateMachine`/`OffRouteDetector`/`GuidanceGenerator`。
+  - 方案 B：继续本组自研状态机（第 3 次已采用，作为过渡）。
+  - 最终选 **A**。理由：X06 要求"第 4 次必须完成真实联调并输出报告，临时本地状态机/Mock 不能替代该报告"。
+- 范围与接口：P1 是 G6 的下游消费方；G6 内部已闭环 G4（深圳 A*/CH 规划）+ G5（HMM/融合定位），P1 经 5 个端点（health / sessions / snapshot / events / actions）消费，字段映射见 `docs/G6-field-mapping.md`。
+- 验证：G6Service 9 项官方验收全过 + 新版 fusion 三场景全过；统一 Ubuntu VM 编译 0 错误 0 警告；跨网络带令牌端到端联调通过（状态/事件/引导/剩余距离映射正确）。偏航/确认重算/RouteUpdated 分支经 G6 官方脚本验证（服务端），P1 客户端侧待应用装配后补测（如实记录）。
+- Navit 对标：**不适用**——本次是纯 HTTP 客户端适配 + 字段映射，无自实现算法（状态/偏航/引导判定均在 G6 服务端），无等价本地计算可对标。
+- 记录：本节；project.md 进度表 4 号行；ai_log 对话 48；`docs/G6-联调测试报告.md`。
