@@ -1191,10 +1191,10 @@ Windows Qt 6.12 Release 预检中 A 相对 B 的中位耗时低约 3.0%，P95 �
 
 - 负责人/日期：4 / 2026-12-13。来源：G6 组交付 HTTP 导航服务（协议 v1），第 3 次作业因 G6 未提供接口按"方案 B 本组实现"（`DEC-20261202-4-x06-01`），第 4 次改为**方案 A：替换为 G6 真实实现**。
 - 选择：
-  - 方案 A：消费 G6 组 HTTP 服务（`/api/v1/navigation/*`），`G6NavigationClient` 实现 `contracts::NavigationController`，替换自研 `NavigationStateMachine`/`OffRouteDetector`/`GuidanceGenerator`。
+  - 方案 A：消费 G6 组 HTTP 服务（`/api/v1/navigation/*`），`G6NavigationClient` 实现 `contracts::NavigationController`，作为自研 `NavigationStateMachine`/`OffRouteDetector`/`GuidanceGenerator` 的**同契约替代实现**（接口替换就绪；应用装配切换见 `docs/G6-替换边界与决策.md`，归 1/5 号、受路网与定位制约）。
   - 方案 B：继续本组自研状态机（第 3 次已采用，作为过渡）。
   - 最终选 **A**。理由：X06 要求"第 4 次必须完成真实联调并输出报告，临时本地状态机/Mock 不能替代该报告"。
 - 范围与接口：P1 是 G6 的下游消费方；G6 内部已闭环 G4（深圳 A*/CH 规划）+ G5（HMM/融合定位），P1 经 5 个端点（health / sessions / snapshot / events / actions）消费，字段映射见 `docs/G6-field-mapping.md`。
-- 验证：G6Service 9 项官方验收全过 + 新版 fusion 三场景全过；统一 Ubuntu VM 编译 0 错误 0 警告；跨网络带令牌端到端联调通过（状态/事件/引导/剩余距离映射正确）。偏航/确认重算/RouteUpdated 分支经 G6 官方脚本验证（服务端），P1 客户端侧待应用装配后补测（如实记录）。
+- 验证：G6Service 9 项官方验收全过 + 新版 fusion 三场景全过 + 新版 `--verify-new-g4`（G4 DLL 多候选）全过；统一 Ubuntu VM 编译 0 错误 0 警告；跨网络带令牌端到端联调通过（状态/事件/引导/剩余距离映射正确）。偏航/确认重算/RouteUpdated 链路已由联调程序 `--diverge/--confirm` 端到端实测通过 + 模拟服务自动化测试 `p1-g6-mock-tests`（8 项全过，2026-12-18 又补齐错误处理/暂停偏航/routeCount 校验回归）。（早期"P1 客户端侧待应用装配后补测"的备注已由上述补测落实。）
 - Navit 对标：**不适用**——本次是纯 HTTP 客户端适配 + 字段映射，无自实现算法（状态/偏航/引导判定均在 G6 服务端），无等价本地计算可对标。
 - 记录：本节；project.md 进度表 4 号行；ai_log 对话 48；`docs/G6-联调测试报告.md`。

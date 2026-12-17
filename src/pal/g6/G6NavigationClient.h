@@ -51,7 +51,7 @@ struct SessionOptions {
     double playbackSpeed = 1.0;         // 回放倍率 0.25~20；live 忽略
     QString rerouteStrategy = "immediate"; // immediate | delayed | smart
     QString algorithm;                  // 规划算法，空则用 G6 默认双向 A*
-    int routeCount = 0;                 // 期望路线数 1~4；0 表示用 G6 默认（新版默认 2）
+    int routeCount = 0;                 // 期望路线数 0~4；0=用 G6 默认（新版默认 2）；越界在 start() 拒绝
     QString networkVersion;             // 可选，校验客户端路网版本
     // 自定义终点（有向边 + offset；缺省时回放用轨迹末点、实时必填）。
     bool hasDestination = false;
@@ -191,6 +191,9 @@ private:
 
     // 在途请求计数（防堆积）
     int pendingRequests_ = 0;
+
+    // 连续网络错误计数（达阈值判定连接丢失并中止，见 kNetworkErrorThreshold）
+    int consecutiveNetworkErrors_ = 0;
 
     // 停止后静默标志：stop() 后到下一次 start() 前，所有在途回调一律丢弃
     bool stopped_ = true;

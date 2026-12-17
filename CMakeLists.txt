@@ -126,8 +126,9 @@ add_subdirectory(src/algorithms)
 # 4 号：位置源契约、固定轨迹读取与 Mock 回放。
 add_subdirectory(src/navigation)
 # 4 号（第 4 次作业）：G6 导航引擎 HTTP 客户端适配层。
-# 默认关闭——需要 G6 服务在线才参与构建/联调；接入时 -DP1_BUILD_G6_CLIENT=ON。
-option(P1_BUILD_G6_CLIENT "Build the G6 navigation HTTP client adapter (member 4, assignment 4)" OFF)
+# G6 导航引擎 HTTP 客户端适配层（4 号·第 4 次作业）。仅依赖 Qt6::Network，模拟服务测试
+# 无需真实 G6 在线即可跑（QTcpServer + 随仓 examples），故默认 ON 纳入统一构建与 CTest。
+option(P1_BUILD_G6_CLIENT "Build the G6 navigation HTTP client adapter (member 4, assignment 4)" ON)
 if(P1_BUILD_G6_CLIENT)
     add_subdirectory(src/pal/g6)
 endif()

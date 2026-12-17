@@ -85,4 +85,4 @@ G6 交付包自带 `verify_g8_service.py`：导航 9 项全过（`ok:true`）；
 
 ## 5. G6 示例快照 fixtures（随仓入库）
 
-`src/pal/g6/tests/fixtures/{ready,awaiting_confirmation,replanned,events}.json`：G6 官方 examples；`ready_with_alternatives.json`：在 ready.json 上叠加 3 条候选路线（`algorithm_used=astar`）的自建 fixture，用于测多候选解析与 switch_route。
+`docs/g6-upstream/examples/{ready,awaiting_confirmation,replanned,events}.json`：G6 官方 examples；`ready_with_alternatives.json`：在 ready.json 上叠加 3 条候选路线（`algorithm_used=astar`）的自建 fixture，用于测多候选解析与 switch_route（与官方样例同目录存放，测试经 CMake 宏 `P1_G6_EXAMPLES_DIR` 直接读此处，避免重复入库）。

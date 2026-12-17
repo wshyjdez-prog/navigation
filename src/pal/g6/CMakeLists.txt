@@ -1,8 +1,8 @@
 # 4 号：G6 导航引擎 HTTP 客户端适配层（第 4 次作业）。
 # 把 G6 组交付的 HTTP 导航服务接入 P1 工程，实现 contracts::NavigationController，
-# 替换第 3 次作业自研的 NavigationStateMachine / OffRouteDetector / GuidanceGenerator。
-# 独立库 p1_g6_client，依赖 Qt6::Network；默认关闭（需 G6 服务在线），
-# 通过 -DP1_BUILD_G6_CLIENT=ON 开启。
+# 作为第 3 次作业自研的 NavigationStateMachine / OffRouteDetector / GuidanceGenerator 的同契约替代实现。
+# 独立库 p1_g6_client，仅依赖 Qt6::Network；模拟服务测试无需真实 G6 在线，
+# 故默认 ON 纳入统一构建与 CTest（根 CMake 的 P1_BUILD_G6_CLIENT 开关）。
 find_package(Qt6 6.4.2 EXACT REQUIRED COMPONENTS Core Network)
 
 add_library(p1_g6_client STATIC
@@ -28,13 +28,14 @@ target_compile_options(p1-g6-client-demo PRIVATE
     "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
 
 # 模拟服务测试：用本地 QTcpServer + G6 官方 examples 快照回归客户端完整链路，
-# 无需真实 G6 服务。examples JSON 已随仓库入库于 tests/fixtures/（证据入库）。
+# 无需真实 G6 服务。examples JSON 随仓入库于 docs/g6-upstream/examples/（含自建
+# ready_with_alternatives.json 多候选样例）。
 if(BUILD_TESTING)
     find_package(Qt6 6.4.2 EXACT REQUIRED COMPONENTS Test)
     qt_add_executable(p1-g6-mock-tests tests/G6MockServiceTests.cpp)
     target_link_libraries(p1-g6-mock-tests PRIVATE p1_g6_client Qt6::Test Qt6::Network)
     target_compile_definitions(p1-g6-mock-tests PRIVATE
-        P1_G6_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+        P1_G6_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/docs/g6-upstream/examples")
     target_compile_options(p1-g6-mock-tests PRIVATE
         "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
         "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")

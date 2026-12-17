@@ -16,6 +16,7 @@ namespace {
 
 constexpr std::uint64_t kPollIntervalMs = 500;   // 快照轮询间隔（联调期，可调）
 constexpr int kHttpTimeoutMs = 5000;              // 网络超时（毫秒）
+constexpr int kNetworkErrorThreshold = 10;        // 连续网络错误达此数（≈5s）判定连接丢失并中止
 
 // G6 返回的错误 message 提取（用于 reason 字段）。
 QString errorMessage(const QJsonObject& obj) {
@@ -93,6 +94,19 @@ std::uint64_t G6NavigationClient::start(const SessionOptions& options,
     if (status_ != contracts::NavigationStatus::Idle) {
         return 0;
     }
+    // routeCount 越界（1~4 之外，含负数）静默忽略会导致调用方误以为多候选已生效；
+    // 这里明确拒绝非法值（不含 0，0 表示用 G6 默认）。
+    if (options.routeCount < 0 || options.routeCount > 4) {
+        contracts::NavigationError error;
+        error.code = contracts::NavigationErrorCode::PlanningFailed;
+        error.message = QStringLiteral("routeCount 非法值 %1（须 0~4）").arg(options.routeCount);
+        error.timestampMs = QDateTime::currentMSecsSinceEpoch();
+        error.navigationId = navigationId_;
+        error.source = contracts::SourceKind::Real;
+        emit navigationErrorOccurred(error);
+        emitEvent(contracts::NavigationEventKind::NavigationAborted, error.message);
+        return 0;
+    }
     ++navigationId_;
     currentRequestId_ = 1;  // G6 无 requestId，本地自维护
     sessionId_.clear();
@@ -103,6 +117,7 @@ std::uint64_t G6NavigationClient::start(const SessionOptions& options,
     alternativeRoutes_.clear();
     g6EngineSession_ = 0;
     pendingRequests_ = 0;
+    consecutiveNetworkErrors_ = 0;
     stopped_ = false;
     sessionStartWallMs_ = QDateTime::currentMSecsSinceEpoch();
 
@@ -305,7 +320,11 @@ void G6NavigationClient::fetchSnapshot() {
     QNetworkReply* reply = nam_->get(rq);
     ++pendingRequests_;
     connect(reply, &QNetworkReply::finished, this, [this, gen]() {
-        --pendingRequests_;
+        // 仅当仍是发起时的会话代际才减计数：stop 后立即 start 时，旧会话的迟到
+        // 回调若继续 --pendingRequests_，会把新会话清零后的计数减成 -1，使防堆积失效一次。
+        if (gen == navigationId_) {
+            --pendingRequests_;
+        }
         onSnapshotFetched(gen);
     });
 }
@@ -394,10 +413,65 @@ void G6NavigationClient::onSnapshotFetched(std::uint64_t navGen) {
     const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QJsonObject obj = QJsonDocument::fromJson(reply->readAll()).object();
     if (code != 200) {
-        // 网络失败/服务错误：不当作"规划失败"逐次刷屏；仅在会话仍活动时静默重试，
-        // 由轮询定时器下一次再取；这里不 emit error（避免断网每 0.5s 刷屏）。
-        return;
+        // 会话失效类状态码（G6 会话仅存内存、服务重启即失效，最多 16 会话自动回收）：
+        // 404 / 401 表示会话已不存在或令牌失效，继续轮询只会永远卡在最后状态，
+        // 必须报错并中止。
+        if (code == 404 || code == 401) {
+            pollTimer_->stop();
+            stopped_ = true;
+            status_ = contracts::NavigationStatus::Idle;
+            paused_ = false;
+            currentRequestId_ = 0;
+            snap_.status = status_;
+            snap_.route = std::nullopt;
+            snap_.guidance = std::nullopt;
+            snap_.guidanceIndex = std::nullopt;
+            snap_.updatedAtMs = QDateTime::currentMSecsSinceEpoch();
+
+            const QString reason = replyErrorMessage(reply, obj);
+            contracts::NavigationError error;
+            error.code = contracts::NavigationErrorCode::PlanningFailed;
+            error.message = QStringLiteral("G6 会话失效(%1): %2").arg(code).arg(reason);
+            error.timestampMs = QDateTime::currentMSecsSinceEpoch();
+            error.navigationId = navigationId_;
+            error.source = contracts::SourceKind::Real;
+            emit navigationErrorOccurred(error);
+            emit statusChanged(status_, paused_);
+            emitEvent(contracts::NavigationEventKind::NavigationAborted,
+                      QStringLiteral("G6 会话失效(%1): %2").arg(code).arg(reason));
+            emit snapshotUpdated(snap_);
+            return;
+        }
+        // 其余网络/服务错误：连续 N 次（=约 N*500ms）后按"连接丢失"报一次错并中止，
+        // 避免断网每 0.5s 刷屏，也避免静默卡死。
+        ++consecutiveNetworkErrors_;
+        if (consecutiveNetworkErrors_ >= kNetworkErrorThreshold) {
+            pollTimer_->stop();
+            stopped_ = true;
+            status_ = contracts::NavigationStatus::Idle;
+            paused_ = false;
+            currentRequestId_ = 0;
+            snap_.status = status_;
+            snap_.updatedAtMs = QDateTime::currentMSecsSinceEpoch();
+
+            contracts::NavigationError error;
+            error.code = contracts::NavigationErrorCode::AbortedByLocationLost;
+            error.message = QStringLiteral("G6 连接丢失（连续 %1 次网络错误）")
+                                .arg(consecutiveNetworkErrors_);
+            error.timestampMs = QDateTime::currentMSecsSinceEpoch();
+            error.navigationId = navigationId_;
+            error.source = contracts::SourceKind::Real;
+            emit navigationErrorOccurred(error);
+            emit statusChanged(status_, paused_);
+            emitEvent(contracts::NavigationEventKind::NavigationAborted,
+                      error.message);
+            emit snapshotUpdated(snap_);
+            return;
+        }
+        return;  // 未达阈值前静默，等下一轮轮询重试
     }
+    // 快照恢复正常，清零连续错误计数
+    consecutiveNetworkErrors_ = 0;
     applySnapshot(obj);
 }
 
@@ -628,6 +702,11 @@ contracts::NavigationStatus G6NavigationClient::mapState(
     }
     if (state == "paused") {
         outPaused = true;
+        // 暂停时若正处于"确认偏航"阶段（deviation=confirmed），应保留 OffRoute，
+        // 而不是被 paused 覆盖成 Navigating——否则界面看不到偏航提示，恢复后才重现。
+        if (deviation == "confirmed") {
+            return contracts::NavigationStatus::OffRoute;
+        }
         return contracts::NavigationStatus::Navigating;
     }
     if (state == "calculating" || state == "waiting_for_position") {
