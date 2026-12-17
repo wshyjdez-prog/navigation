@@ -26,6 +26,8 @@ struct RenderStats {
     int routeCount = 0;
     int markerCount = 0;
     QSize outputSize;
+    quint64 frameBytes = 0;
+    quint64 baseCacheBytes = 0;
 };
 
 struct RenderResult {

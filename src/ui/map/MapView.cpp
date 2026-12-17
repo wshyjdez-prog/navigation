@@ -211,6 +211,7 @@ Prepared draw(const app::WorkflowResult& state,std::shared_ptr<const app::RoadNe
     QElapsedTimer timer;timer.start();Prepared out;renderer::MapScene scene;
     scene.logicalSize=size;scene.source=renderer::MapSource::Real;
     scene.dataVersion=projection?projection->version:"empty";
+    scene.darkMode=dark;
     auto screen=[&](QPointF geo){return screenPoint(mapProject(geo),view,size);};
     const auto tileKey=scene.dataVersion+QString("/%1/%2/%3/%4/%5/%6/%7x%8")
         .arg(roadsRevision).arg(view.left(),0,'g',17).arg(view.top(),0,'g',17)
@@ -937,7 +938,10 @@ private:
                     const auto& state=flow_->state();const int count=int(state.route.size()>1)+int(state.observations.size()>1)+int(state.matched.size()>1);
                     canvas_->setProperty("routeCount",count);canvas_->setProperty("markerCount",result.render.stats.markerCount);
                     canvas_->setProperty("regionRevision",pyramidRevision_);canvas_->setProperty("tilesComplete",complete);
-                    canvas_->setProperty("cacheHit",result.render.stats.cacheHit);canvas_->setProperty("renderElapsedMs",result.totalMs);emit framePublished();
+                    canvas_->setProperty("cacheHit",result.render.stats.cacheHit);canvas_->setProperty("renderElapsedMs",result.totalMs);
+                    canvas_->setProperty("renderFrameBytes",qulonglong(result.render.stats.frameBytes));
+                    canvas_->setProperty("renderBaseCacheBytes",qulonglong(result.render.stats.baseCacheBytes));
+                    emit framePublished();
                 } else canvas_->setNotice(result.render.error);
             }
             if(pending_||revision!=revision_) {pending_=false;debounce_.start();}
