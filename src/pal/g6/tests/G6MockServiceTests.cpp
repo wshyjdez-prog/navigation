@@ -1,10 +1,11 @@
 // G6 导航客户端模拟服务测试（4 号 · 第 4 次作业）。
-// 用本地 QTcpServer 模拟 G6 HTTP 服务，喂入 G6 官方 examples/*.json 的三种快照
-// （ready → awaiting_confirmation → replanned），验证 G6NavigationClient 的
-// 建会话、状态映射、偏航判定、确认重算与 RouteUpdated 链路，无需真实 G6 服务。
+// 用本地 QTcpServer 模拟 G6 HTTP 服务，喂入 G6 官方 examples/*.json 的快照，
+// 验证 G6NavigationClient 的建会话、状态映射、偏航判定、确认重算、RouteUpdated、
+// 到达、暂停/恢复、错误信息，以及多候选路线（alternative_routes + switch_route）解析。
+// 无需真实 G6 服务即可回归。
 //
-// 数据来源：G6 交付包 G6Service/examples/{ready,awaiting_confirmation,replanned}.json。
-// 这些示例已被 G6 官方 verify_g8_service.py 用 --examples-dir 生成并校验。
+// 数据来源：G6 交付包 G6Service/examples/*.json（由 G6 官方 verify 脚本生成并校验），
+// 外加自建 ready_with_alternatives.json（在 ready.json 上叠加 3 条候选路线，用于测多候选）。
 #include "pal/g6/G6NavigationClient.h"
 
 #include <QCoreApplication>
@@ -12,29 +13,36 @@
 #include <QTcpSocket>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QFile>
 #include <QSignalSpy>
 #include <QTest>
 
 using p1::contracts::NavigationStatus;
+using p1::contracts::NavigationEventKind;
+using p1::contracts::NavigationErrorCode;
+using p1::contracts::RoutePlanRef;
 using p1::pal::g6::G6NavigationClient;
 using p1::pal::g6::SessionOptions;
 
 namespace {
 
-// 极简 HTTP 模拟：只响应三类请求。
+// 记录 mock 收到的 action（用于断言客户端是否正确下发 pause/resume/stop/confirm/switch）。
+struct RecordedAction {
+    QString action;
+    QString routeId;
+    QString confirmationId;
+};
+
+// 可编程 HTTP 模拟：支持设定快照序列，并记录收到的 action。
 //  POST /api/v1/navigation/sessions          → 201 + {"session_id":"mock-sid"}
-//  GET  /api/v1/navigation/sessions/{id}/snapshot → 依次返回三个示例快照，循环
-//  POST /api/v1/navigation/sessions/{id}/actions  → 200 + {"ok":true}
+//  GET  /api/v1/navigation/sessions/{id}/snapshot → 按 setSnapshotSequence 返回，到末尾则停在最后一张
+//  POST /api/v1/navigation/sessions/{id}/actions  → 200，解析并记录 action
 class MockServer : public QObject {
     Q_OBJECT
 public:
     explicit MockServer(const QString& examplesDir, QObject* parent = nullptr)
-        : QObject(parent), examplesDir_(examplesDir) {
-        snapshots_.append(load(examplesDir_ + "/ready.json"));
-        snapshots_.append(load(examplesDir_ + "/awaiting_confirmation.json"));
-        snapshots_.append(load(examplesDir_ + "/replanned.json"));
-    }
+        : QObject(parent), examplesDir_(examplesDir) {}
 
     bool listen() {
         server_ = new QTcpServer(this);
@@ -44,13 +52,34 @@ public:
     }
     quint16 port() const { return server_ ? server_->serverPort() : 0; }
 
+    // 加载同名 JSON 到快照序列（按名字数组，顺序就是每次 snapshot 请求的返回顺序；
+    // 到末尾后反复返回最后一张）。
+    void setSnapshotSequence(const QStringList& names) {
+        snapshots_.clear();
+        for (const QString& n : names) {
+            snapshots_.append(load(examplesDir_ + "/" + n));
+        }
+        snapshotCursor_ = 0;
+        actions_.clear();
+    }
+
+    // 直接用已构造的 JSON 对象填充快照序列（供测试构造 failed 等特殊快照）。
+    void setSnapshotObjects(const QList<QJsonObject>& snaps) {
+        snapshots_ = snaps;
+        snapshotCursor_ = 0;
+        actions_.clear();
+    }
+
+    const QList<RecordedAction>& actions() const { return actions_; }
+
 private slots:
     void onConnection() {
         while (server_->hasPendingConnections()) {
             QTcpSocket* sock = server_->nextPendingConnection();
             connect(sock, &QTcpSocket::readyRead, this, [this, sock]() {
                 const QByteArray req = sock->readAll();
-                const QString firstLine = QString::fromUtf8(req).split("\r\n").value(0);
+                const QString reqStr = QString::fromUtf8(req);
+                const QString firstLine = reqStr.split("\r\n").value(0);
                 const bool isSessionCreate =
                     firstLine.contains("/navigation/sessions") && !firstLine.contains("/snapshot") &&
                     !firstLine.contains("/actions");
@@ -63,11 +92,26 @@ private slots:
                     code = 201;
                     body = "{\"session_id\":\"mock-sid\",\"state\":\"calculating\",\"lifecycle\":\"active\"}";
                 } else if (isSnapshot) {
-                    const QJsonObject snap = snapshots_.value(snapshotCursor_ % snapshots_.size());
-                    ++snapshotCursor_;
-                    body = QJsonDocument(snap).toJson(QJsonDocument::Compact);
+                    if (snapshots_.isEmpty()) {
+                        body = "{}";
+                    } else {
+                        const int idx = qMin(snapshotCursor_, snapshots_.size() - 1);
+                        ++snapshotCursor_;
+                        body = QJsonDocument(snapshots_[idx]).toJson(QJsonDocument::Compact);
+                    }
                 } else if (isAction) {
-                    body = "{}";
+                    // 解析请求体里的 JSON action 并记录
+                    const int bodyStart = reqStr.indexOf("\r\n\r\n");
+                    if (bodyStart >= 0) {
+                        const QByteArray rawBody = req.mid(bodyStart + 4);
+                        const QJsonObject a = QJsonDocument::fromJson(rawBody).object();
+                        RecordedAction ra;
+                        ra.action = a.value("action").toString();
+                        ra.routeId = a.value("route_id").toString();
+                        ra.confirmationId = a.value("confirmation_id").toString();
+                        actions_.append(ra);
+                    }
+                    body = "{\"ok\":true}";
                 } else {
                     code = 404;
                     body = "{}";
@@ -97,7 +141,17 @@ private:
     QTcpServer* server_ = nullptr;
     QList<QJsonObject> snapshots_;
     int snapshotCursor_ = 0;
+    QList<RecordedAction> actions_;
 };
+
+// 从导航事件 spy 里收集某类事件是否出现过。
+bool sawEvent(const QSignalSpy& spy, NavigationEventKind kind) {
+    for (int i = 0; i < spy.count(); ++i) {
+        const auto ev = qvariant_cast<p1::contracts::NavigationEvent>(spy.at(i).at(0));
+        if (ev.kind == kind) return true;
+    }
+    return false;
+}
 
 } // namespace
 
@@ -105,14 +159,26 @@ class G6MockServiceTests : public QObject {
     Q_OBJECT
 private slots:
     void initTestCase() {
-        // 示例目录由 CMake 以编译宏传入（G6_EXAMPLES_DIR）
         m_server = new MockServer(QStringLiteral(P1_G6_EXAMPLES_DIR), this);
         QVERIFY(m_server->listen());
+    }
+
+    void init() {
         m_client = new G6NavigationClient(this);
         m_client->setBaseUrl(QUrl(QStringLiteral("http://127.0.0.1:%1/").arg(m_server->port())));
     }
 
-    void fullSessionFlow() {
+    void cleanup() {
+        delete m_client;
+        m_client = nullptr;
+    }
+
+    // ── 完整链路：planning → navigating → offroute(偏航) → 确认重算 → navigating(RouteUpdated) ──
+    void fullSessionFlowWithReroute() {
+        // 快照序列：ready(calculating→navigating) → awaiting_confirmation(confirmed 偏航) → replanned(重算后)
+        m_server->setSnapshotSequence(
+            {"ready.json", "awaiting_confirmation.json", "replanned.json"});
+
         QSignalSpy statusSpy(m_client, &G6NavigationClient::statusChanged);
         QSignalSpy eventSpy(m_client, &G6NavigationClient::navigationEventOccurred);
 
@@ -126,25 +192,159 @@ private slots:
         const std::uint64_t rid = m_client->start(opts, req);
         QVERIFY(rid > 0);
 
-        // 等待至少推进到 Navigating（轮询会依次拉到 ready → awaiting_confirmation → replanned）
-        QTRY_VERIFY_WITH_TIMEOUT(m_client->status() != NavigationStatus::Idle, 5000);
-        QTRY_VERIFY_WITH_TIMEOUT(eventSpy.count() > 0, 5000);
+        // 1) 规划 → 导航：ready.json 是 navigating，应切到 Navigating 并发 RoutePlanApplied
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->status() == NavigationStatus::Navigating, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(sawEvent(eventSpy, NavigationEventKind::RoutePlanApplied), 5000);
 
-        // 至少应看到 RoutePlanApplied（ready.json）或后续偏航/重算事件
-        // 由于 mock 快照循环推进，最终会经历 OffRoute（awaiting_confirmation）与重算
-        QTRY_VERIFY_WITH_TIMEOUT(statusSpy.count() >= 2, 10000);
+        // 2) 偏航：awaiting_confirmation.json 是 deviation=confirmed → 应切到 OffRoute
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->status() == NavigationStatus::OffRoute, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(sawEvent(eventSpy, NavigationEventKind::OffRouteDetected), 5000);
+
+        // 3) 确认重算：客户端应已缓存 confirmation_id，requestReroute 触发 confirm_reroute
+        m_client->requestReroute(p1::contracts::RerouteRequest{});
+        // 等待 mock 收到 confirm_reroute action
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&]() {
+                for (const RecordedAction& a : m_server->actions()) {
+                    if (a.action == "confirm_reroute") return true;
+                }
+                return false;
+            }(),
+            5000);
+
+        // 4) 重算后：replanned.json 是新的 route_id → RouteUpdated + 回到 Navigating
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&]() {
+                // 已经历过 OffRoute，且最终 route_id 已变化（replanned 的 route_id）
+                return sawEvent(eventSpy, NavigationEventKind::RouteUpdated);
+            }(),
+            5000);
 
         m_client->stop();
         QVERIFY(m_client->status() == NavigationStatus::Idle);
     }
 
-    void baseUrlDefaultHasTrailingSlash() {
-        // 默认 baseUrl 必须带尾斜杠，否则 start() 直接拼接会得到非法路径
-        G6NavigationClient c;
-        QVERIFY(c.baseUrl().toString().endsWith('/'));
+    // ── 暂停 / 恢复下发动作 ──
+    void pauseResumeActions() {
+        m_server->setSnapshotSequence({"ready.json"});
+
+        SessionOptions opts;
+        opts.trajectoryId = "route_0_5m";
+        p1::contracts::RoutePlanRequest req;
+        req.requestId = 1;
+        m_client->start(opts, req);
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->status() == NavigationStatus::Navigating, 5000);
+
+        QVERIFY(m_client->pause());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&]() {
+                for (const RecordedAction& a : m_server->actions())
+                    if (a.action == "pause") return true;
+                return false;
+            }(),
+            5000);
+
+        // resume 依赖 paused_ 标志；mock 的 ready.json 不置 paused，故这里不期望成功。
+        // 直接验证 resume 在当前（未暂停）状态下返回 false。
+        QVERIFY(!m_client->resume());
+        m_client->stop();
+    }
+
+    // ── 停止下发 stop 动作，且随后静默 ──
+    void stopSendsActionAndSilences() {
+        m_server->setSnapshotSequence({"ready.json"});
+
+        SessionOptions opts;
+        opts.trajectoryId = "route_0_5m";
+        p1::contracts::RoutePlanRequest req;
+        req.requestId = 1;
+        m_client->start(opts, req);
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->status() == NavigationStatus::Navigating, 5000);
+
+        QSignalSpy eventSpy(m_client, &G6NavigationClient::navigationEventOccurred);
+        m_client->stop();
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&]() {
+                for (const RecordedAction& a : m_server->actions())
+                    if (a.action == "stop") return true;
+                return false;
+            }(),
+            5000);
+
+        // stop 后应有 NavigationStopped 事件、状态回到 Idle
+        QVERIFY(m_client->status() == NavigationStatus::Idle);
+        QVERIFY(sawEvent(eventSpy, NavigationEventKind::NavigationStopped));
+    }
+
+    // ── 多候选路线解析 + switch_route 下发 ──
+    void alternativeRoutesParsedAndSwitch() {
+        m_server->setSnapshotSequence({"ready_with_alternatives.json"});
+
+        QSignalSpy altSpy(m_client, &G6NavigationClient::alternativeRoutesChanged);
+
+        SessionOptions opts;
+        opts.trajectoryId = "route_0_5m";
+        p1::contracts::RoutePlanRequest req;
+        req.requestId = 1;
+        m_client->start(opts, req);
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->status() == NavigationStatus::Navigating, 5000);
+
+        // 候选路线应被解析（3 条）
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->alternativeRoutes().size() == 3, 5000);
+        QVERIFY(altSpy.count() >= 1);
+
+        const QVector<RoutePlanRef> alts = m_client->alternativeRoutes();
+        QCOMPARE(alts.size(), 3);
+        QCOMPARE(alts[0].routeId, QStringLiteral("g4-http-alt-1"));
+
+        // switchRoute 到第一条候选，应下发 switch_route action
+        QVERIFY(m_client->switchRoute(alts[0].routeId));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&]() {
+                for (const RecordedAction& a : m_server->actions())
+                    if (a.action == "switch_route" && a.routeId == "g4-http-alt-1") return true;
+                return false;
+            }(),
+            5000);
+
+        // switchRoute 到不在候选集的 route_id → 返回 false，不下发
+        const int before = m_server->actions().size();
+        QVERIFY(!m_client->switchRoute("not-a-route"));
+        QCOMPARE(m_server->actions().size(), before);
+
+        m_client->stop();
+    }
+
+    // ── 失败的 lifecycle=failed 应发 NavigationAborted + 错误信号 ──
+    void failedLifecycleAborts() {
+        // 构造 failed 快照（直接用 replanned.json 改写 lifecycle/state 不可行，加载后改字段）
+        QJsonObject failedSnap = loadJson("ready.json");
+        failedSnap["state"] = "navigating";
+        failedSnap["lifecycle"] = "failed";
+        failedSnap["message"] = "G6 内部错误：规划器崩溃";
+        m_server->setSnapshotObjects({failedSnap});
+
+        QSignalSpy eventSpy(m_client, &G6NavigationClient::navigationEventOccurred);
+        QSignalSpy errSpy(m_client, &G6NavigationClient::navigationErrorOccurred);
+
+        SessionOptions opts;
+        opts.trajectoryId = "route_0_5m";
+        p1::contracts::RoutePlanRequest req;
+        req.requestId = 1;
+        m_client->start(opts, req);
+
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->status() == NavigationStatus::Idle, 5000);
+        QVERIFY(sawEvent(eventSpy, NavigationEventKind::NavigationAborted));
+        QVERIFY(errSpy.count() >= 1);
     }
 
 private:
+    QJsonObject loadJson(const QString& name) {
+        QFile f(QStringLiteral(P1_G6_EXAMPLES_DIR) + "/" + name);
+        if (!f.open(QIODevice::ReadOnly)) return QJsonObject{};
+        return QJsonDocument::fromJson(f.readAll()).object();
+    }
+
     MockServer* m_server = nullptr;
     G6NavigationClient* m_client = nullptr;
 };

@@ -16,11 +16,11 @@ G6 组 12-17 交付新版（44.7 MB），G4 路径规划由 `route_worker.exe` �
 | `route_count` 请求参数 | 1~4，默认 2；`route_count:0` 返回 `400 INVALID_OPTION` | `SessionOptions.routeCount` 已透传（1~4 才发出）|
 | `active_route.metadata.algorithm_backend` | 新版为 `g4_a3_cpp`（DLL） | 只读元数据，不改映射 |
 | `active_route.metadata.algorithm_used` | 主路线实际算法（`bidirectional_astar` 等）| 只读元数据 |
-| `alternative_routes` 数组 | 候选路线，标 `algorithm_used=astar` | 未接入映射（属 UI 装配层，见下）|
-| `switch_route` 动作 | `{"action":"switch_route","route_id":...}` 切换主路线 | 未接入（属 UI 装配层）|
+| `alternative_routes` 数组 | 候选路线，标 `algorithm_used=astar` | 已映射为 `alternativeRoutes()`（`QVector<RoutePlanRef>`）+ `alternativeRoutesChanged` 信号 |
+| `switch_route` 动作 | `{"action":"switch_route","route_id":...}` 切换主路线 | 已提供 `switchRoute(routeId)` 下发（校验 route_id 在候选集内才发）|
 | `capabilities.alternative_route_switch` | `false` → **`true`** | 表明多候选已可用 |
 
-**边界说明**：`route_count`/`alternative_routes`/`switch_route` 属"多候选路线交互"，核心依赖 UI 展示候选 + 切换入口，归 1/5 号装配层；4 号适配层本次只做 `route_count` 的透传（`SessionOptions` → `buildSessionBody`），`alternative_routes` 的完整映射与 `switch_route` 动作留待装配层实现，映射表在此预留说明。
+**边界说明**：`route_count`/`alternative_routes`/`switch_route` 的**数据链路**已由 4 号适配层接入（透传参数、解析候选、下发切换）；候选路线的** UI 展示与点选切换入口**依赖渲染层，归 1/5 号装配层。`alternative_routes` 映射进 `RoutePlanRef`（复用 `mapRoute`，routeId/geometryRef/总距/时长/source 齐备），UI 无需再解析 G6 原始 JSON。
 
 ## 0.1 G6 实测枚举全集（2026-12-10，G6Service v1 实测）
 

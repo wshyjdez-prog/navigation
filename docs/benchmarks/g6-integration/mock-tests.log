@@ -1,8 +1,11 @@
 ********* Start testing of G6MockServiceTests *********
 Config: Using QtTest library 6.4.2, Qt 6.4.2 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 13.2.0), ubuntu 24.04
 PASS   : G6MockServiceTests::initTestCase()
-PASS   : G6MockServiceTests::fullSessionFlow()
-PASS   : G6MockServiceTests::baseUrlDefaultHasTrailingSlash()
+PASS   : G6MockServiceTests::fullSessionFlowWithReroute()
+PASS   : G6MockServiceTests::pauseResumeActions()
+PASS   : G6MockServiceTests::stopSendsActionAndSilences()
+PASS   : G6MockServiceTests::alternativeRoutesParsedAndSwitch()
+PASS   : G6MockServiceTests::failedLifecycleAborts()
 PASS   : G6MockServiceTests::cleanupTestCase()
-Totals: 4 passed, 0 failed, 0 skipped, 0 blacklisted, 113ms
+Totals: 7 passed, 0 failed, 0 skipped, 0 blacklisted, 1681ms
 ********* Finished testing of G6MockServiceTests *********

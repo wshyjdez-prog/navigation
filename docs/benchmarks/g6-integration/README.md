@@ -18,14 +18,23 @@ cmake --build build --target p1_g6_client p1-g6-client-demo p1-g6-mock-tests -j2
 
 ## 2. 自动化测试（模拟服务，无需真实 G6）
 
-`p1-g6-mock-tests`：本地 QTcpServer 模拟 G6 服务，喂入 G6 官方 examples 三种快照（`ready → awaiting_confirmation → replanned`），覆盖建会话/状态映射/偏航/确认重算/RouteUpdated 全链路。
+`p1-g6-mock-tests`：本地 QTcpServer 模拟 G6 服务，喂入 G6 官方 examples 快照（`ready → awaiting_confirmation → replanned`）外加自建 `ready_with_alternatives.json`（多候选），覆盖完整链路：
+
+- `fullSessionFlowWithReroute`：规划→导航→偏航→确认重算→RouteUpdated（含 confirm_reroute 动作下发断言）
+- `pauseResumeActions`：pause 动作下发、未暂停时 resume 拒绝
+- `stopSendsActionAndSilences`：stop 动作下发 + NavigationStopped 事件
+- `alternativeRoutesParsedAndSwitch`：多候选路线解析（3 条）+ switch_route 下发 + 非法 route_id 拒绝
+- `failedLifecycleAborts`：lifecycle=failed 时 NavigationAborted + 错误信号
 
 ```
 PASS   : G6MockServiceTests::initTestCase()
-PASS   : G6MockServiceTests::fullSessionFlow()
-PASS   : G6MockServiceTests::baseUrlDefaultHasTrailingSlash()
+PASS   : G6MockServiceTests::fullSessionFlowWithReroute()
+PASS   : G6MockServiceTests::pauseResumeActions()
+PASS   : G6MockServiceTests::stopSendsActionAndSilences()
+PASS   : G6MockServiceTests::alternativeRoutesParsedAndSwitch()
+PASS   : G6MockServiceTests::failedLifecycleAborts()
 PASS   : G6MockServiceTests::cleanupTestCase()
-Totals: 4 passed, 0 failed, 0 skipped, 0 blacklisted, 169ms
+Totals: 7 passed, 0 failed, 0 skipped, 0 blacklisted, 1640ms
 ```
 
 原始日志：`mock-tests.log`（本目录）。
@@ -64,11 +73,14 @@ start G6 session: trajectory=route_0_5m strategy=delayed diverge
 
 ## 4. G6 官方验收脚本
 
-G6 交付包自带 `verify_g8_service.py`：导航 9 项全过（`ok:true`）；新版 `--verify-fusion` 三场景（scene_straight/urban_turn/junction，各 5050 帧）全过。
+G6 交付包自带 `verify_g8_service.py`：导航 9 项全过（`ok:true`）；新版 `--verify-fusion` 三场景（scene_straight/urban_turn/junction，各 5050 帧）全过；新版 `--verify-new-g4`（G4 DLL 后端 + 候选路线切换）全过。
 
 - 首次规划 `first_g4_request_id=053a542532ba4fc3a6e026d15f9499f8`
 - 重算 `replan_g4_request_id=c46d4dbe8e5543f8a0a9ce1ed6b889ee`
+- 新版 G4 后端 `g4_algorithm_backend=g4_a3_cpp`，四种算法距离一致（dijkstra/astar/bidirectional_astar/ch 均 26416.351 m），`supplier_candidate_switch_checked=true`
+
+新版复验原始输出：`verify-new-g4-fusion.log`（本目录，`--verify-new-g4 --verify-fusion`）。
 
 ## 5. G6 示例快照 fixtures（随仓入库）
 
-`src/pal/g6/tests/fixtures/{ready,awaiting_confirmation,replanned,events}.json`：G6 官方 examples，供模拟服务测试使用，无需真实 G6 服务。
+`src/pal/g6/tests/fixtures/{ready,awaiting_confirmation,replanned,events}.json`：G6 官方 examples；`ready_with_alternatives.json`：在 ready.json 上叠加 3 条候选路线（`algorithm_used=astar`）的自建 fixture，用于测多候选解析与 switch_route。

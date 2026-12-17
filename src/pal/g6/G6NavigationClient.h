@@ -34,6 +34,7 @@
 #include <QObject>
 #include <QString>
 #include <QUrl>
+#include <QVector>
 
 QT_BEGIN_NAMESPACE
 class QNetworkAccessManager;
@@ -110,6 +111,19 @@ public:
     void confirmReroute(const QString& confirmationId);
     void cancelReroute(const QString& confirmationId);
 
+    // ── G6 多候选路线（12-17 新版，G4 DLL）─────────────────────────
+    // 候选路线来自 G6 snapshot 的 alternative_routes（切到主路线可用的替代路线）。
+    // alternativeRoutesChanged 在候选集变化时发出；替代路线为 G6 服务端给出的
+    // RoutePlanRef 快照，UI 据此渲染备选并调用 switchRoute() 切换。
+    QVector<contracts::RoutePlanRef> alternativeRoutes() const { return alternativeRoutes_; }
+    // 切换 active_route 到指定候选路线（对应 G6 {action:"switch_route", route_id}）。
+    // 仅当 routeId 在当前候选集中且处于导航中时下发；否则静默忽略并返回 false。
+    bool switchRoute(const QString& routeId);
+
+signals:
+    // 候选路线集发生变化（规则：route_id 集合与上一快照不一致时发出）。
+    void alternativeRoutesChanged(const QVector<contracts::RoutePlanRef>& routes);
+
 private slots:
     void onSessionCreated(std::uint64_t navGen);       // 201 建会话成功（navGen 为发起时会话代际）
     void onSnapshotFetched(std::uint64_t navGen);      // 快照回调（核对会话代际 + 停止静默）
@@ -131,6 +145,7 @@ private:
                                          bool& outPaused) const;
     contracts::GuidanceInstruction mapGuidance(const QJsonObject& guidance) const;
     contracts::RoutePlanRef mapRoute(const QJsonObject& activeRoute) const;
+    QVector<contracts::RoutePlanRef> mapAlternativeRoutes(const QJsonArray& alternatives) const;
     contracts::PositionSample mapPosition(const QJsonObject& position) const;
     contracts::NavigationErrorCode mapErrorCode(const QString& g6Code) const;
 
@@ -170,6 +185,9 @@ private:
 
     // 当前路线 id（用于检测 immediate 重算漏采 OffRoute 时仍发 RouteUpdated）
     QString currentRouteId_;
+
+    // 多候选路线（映射自 G6 snapshot 的 alternative_routes，含 route_id/+algorithm_used 等）
+    QVector<contracts::RoutePlanRef> alternativeRoutes_;
 
     // 在途请求计数（防堆积）
     int pendingRequests_ = 0;

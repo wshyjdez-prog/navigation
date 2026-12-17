@@ -1,0 +1,45 @@
+{
+  "ok": true,
+  "input": "g4_http_g5_replay",
+  "first_g4_request_id": "19675e8e77ee4192853488342b0f3fcc",
+  "replan_g4_request_id": "28d4c972f67c40459f5d6eaafb687c7c",
+  "confirmation_sample": 320,
+  "events_read": 367,
+  "g4_algorithm_backend": "g4_a3_cpp",
+  "g4_algorithm_distances_m": {
+    "dijkstra": 26416.351000000002,
+    "astar": 26416.351000000002,
+    "bidirectional_astar": 26416.351000000002,
+    "ch": 26416.351000000002
+  },
+  "supplier_candidate_switch_checked": true,
+  "checks": [
+    "health and input validation",
+    "actual initial G4 planning",
+    "pause and resume",
+    "session isolation",
+    "automatic G6 deviation detection",
+    "expired action guard",
+    "confirmed G4 reroute and fixed destination",
+    "ordered incremental events",
+    "stop invalidation"
+  ],
+  "fusion": {
+    "ok": true,
+    "source_mode": "replay",
+    "scenes": {
+      "scene_straight": {
+        "predicted_t_ms": 170200,
+        "frames_read": 1734
+      },
+      "scene_urban_turn": {
+        "predicted_t_ms": 169800,
+        "frames_read": 1714
+      },
+      "scene_junction": {
+        "predicted_t_ms": 367600,
+        "frames_read": 3730
+      }
+    }
+  }
+}

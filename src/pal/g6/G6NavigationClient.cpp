@@ -100,6 +100,7 @@ std::uint64_t G6NavigationClient::start(const SessionOptions& options,
     currentManeuverId_.clear();
     nextGuidanceIndex_ = 0;
     currentRouteId_.clear();
+    alternativeRoutes_.clear();
     g6EngineSession_ = 0;
     pendingRequests_ = 0;
     stopped_ = false;
@@ -172,6 +173,7 @@ void G6NavigationClient::stop() {
     confirmationId_.clear();
     currentManeuverId_.clear();
     currentRouteId_.clear();
+    alternativeRoutes_.clear();
 }
 
 void G6NavigationClient::locationUpdated(const contracts::PositionSample& sample) {
@@ -216,6 +218,30 @@ void G6NavigationClient::cancelReroute(const QString& confirmationId) {
     if (confirmationId.isEmpty()) return;
     postAction(QJsonObject{{"action", "cancel_reroute"},
                            {"confirmation_id", confirmationId}});
+}
+
+bool G6NavigationClient::switchRoute(const QString& routeId) {
+    if (routeId.isEmpty() || sessionId_.isEmpty()) {
+        return false;
+    }
+    // 仅当 routeId 在当前候选集中才允许切换（避免下发无效 route_id）。
+    bool found = false;
+    for (const contracts::RoutePlanRef& r : alternativeRoutes_) {
+        if (r.routeId == routeId) {
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        return false;
+    }
+    // G6 切换路线要求处于导航进行中（避免在规划/到达态误发）。
+    if (status_ != contracts::NavigationStatus::Navigating &&
+        status_ != contracts::NavigationStatus::OffRoute) {
+        return false;
+    }
+    postAction(QJsonObject{{"action", "switch_route"}, {"route_id", routeId}});
+    return true;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -475,6 +501,21 @@ void G6NavigationClient::applySnapshot(const QJsonObject& snap) {
         snap_.route = std::nullopt;
     }
 
+    // 多候选路线（12-17 新版：G4 DLL 多候选；alternative_routes 为候选数组，可能为空）。
+    // 候选集变化（route_id 集合不一致）时发 alternativeRoutesChanged。
+    const QJsonArray altArray = snap.value("alternative_routes").toArray();
+    QVector<contracts::RoutePlanRef> newAlts = mapAlternativeRoutes(altArray);
+    bool altsChanged = (newAlts.size() != alternativeRoutes_.size());
+    if (!altsChanged) {
+        for (int i = 0; i < newAlts.size(); ++i) {
+            if (newAlts[i].routeId != alternativeRoutes_[i].routeId) {
+                altsChanged = true;
+                break;
+            }
+        }
+    }
+    alternativeRoutes_ = newAlts;
+
     // 剩余距离/时长
     snap_.remainingDistanceM =
         snap.value("remaining_distance_m").isDouble()
@@ -558,6 +599,11 @@ void G6NavigationClient::applySnapshot(const QJsonObject& snap) {
     // 引导变化才发 guidanceUpdated（与注释一致）
     if (guidanceChanged && snap_.guidance) {
         emit guidanceUpdated(*snap_.guidance);
+    }
+
+    // 候选路线集变化通知（UI 据此刷新备选路线展示）
+    if (altsChanged) {
+        emit alternativeRoutesChanged(alternativeRoutes_);
     }
 
     emit snapshotUpdated(snap_);
@@ -655,6 +701,18 @@ contracts::RoutePlanRef G6NavigationClient::mapRoute(const QJsonObject& route) c
     }
     ref.geometryRef = geom;
     return ref;
+}
+
+QVector<contracts::RoutePlanRef> G6NavigationClient::mapAlternativeRoutes(
+    const QJsonArray& alternatives) const {
+    QVector<contracts::RoutePlanRef> result;
+    result.reserve(alternatives.size());
+    for (const QJsonValue& v : alternatives) {
+        if (v.isObject()) {
+            result.append(mapRoute(v.toObject()));
+        }
+    }
+    return result;
 }
 
 contracts::PositionSample G6NavigationClient::mapPosition(const QJsonObject& pos) const {
