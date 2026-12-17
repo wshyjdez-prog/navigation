@@ -246,6 +246,9 @@ QJsonObject G6NavigationClient::buildSessionBody(
     if (!opts.algorithm.isEmpty()) {
         body["algorithm"] = opts.algorithm;
     }
+    if (opts.routeCount >= 1 && opts.routeCount <= 4) {
+        body["route_count"] = opts.routeCount;
+    }
     if (!opts.networkVersion.isEmpty()) {
         body["network_version"] = opts.networkVersion;
     }

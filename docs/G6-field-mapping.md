@@ -5,7 +5,22 @@
 > `NavigationEventKind` / `NavigationErrorCode` / `GuidanceKind`）做逐字段映射，作为
 > G6 HTTP 客户端适配层（`G6NavigationClient`）的实现依据与联调报告的映射证据。
 >
-> 更新：2026-12-10 经 G6Service 实测补齐枚举全集（见第 10 节）。
+> 更新：2026-12-10 经 G6Service 实测补齐枚举全集（见第 10 节）；2026-12-17 G6 新版（G4 DLL + 多候选路线）补充 `route_count`/`alternative_routes`/`algorithm_backend`（见 0.2 节）。
+
+## 0.2 G6 新版补充（2026-12-17，G4 DLL 多候选路线）
+
+G6 组 12-17 交付新版（44.7 MB），G4 路径规划由 `route_worker.exe` 升级为 **DLL 后端**（`data/g4_algorithms/`），并新增**多候选路线**能力。经实测确认：
+
+| 项 | 内容 | 对 4 号适配层影响 |
+| --- | --- | --- |
+| `route_count` 请求参数 | 1~4，默认 2；`route_count:0` 返回 `400 INVALID_OPTION` | `SessionOptions.routeCount` 已透传（1~4 才发出）|
+| `active_route.metadata.algorithm_backend` | 新版为 `g4_a3_cpp`（DLL） | 只读元数据，不改映射 |
+| `active_route.metadata.algorithm_used` | 主路线实际算法（`bidirectional_astar` 等）| 只读元数据 |
+| `alternative_routes` 数组 | 候选路线，标 `algorithm_used=astar` | 未接入映射（属 UI 装配层，见下）|
+| `switch_route` 动作 | `{"action":"switch_route","route_id":...}` 切换主路线 | 未接入（属 UI 装配层）|
+| `capabilities.alternative_route_switch` | `false` → **`true`** | 表明多候选已可用 |
+
+**边界说明**：`route_count`/`alternative_routes`/`switch_route` 属"多候选路线交互"，核心依赖 UI 展示候选 + 切换入口，归 1/5 号装配层；4 号适配层本次只做 `route_count` 的透传（`SessionOptions` → `buildSessionBody`），`alternative_routes` 的完整映射与 `switch_route` 动作留待装配层实现，映射表在此预留说明。
 
 ## 0.1 G6 实测枚举全集（2026-12-10，G6Service v1 实测）
 

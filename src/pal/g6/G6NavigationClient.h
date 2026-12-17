@@ -50,6 +50,7 @@ struct SessionOptions {
     double playbackSpeed = 1.0;         // 回放倍率 0.25~20；live 忽略
     QString rerouteStrategy = "immediate"; // immediate | delayed | smart
     QString algorithm;                  // 规划算法，空则用 G6 默认双向 A*
+    int routeCount = 0;                 // 期望路线数 1~4；0 表示用 G6 默认（新版默认 2）
     QString networkVersion;             // 可选，校验客户端路网版本
     // 自定义终点（有向边 + offset；缺省时回放用轨迹末点、实时必填）。
     bool hasDestination = false;
