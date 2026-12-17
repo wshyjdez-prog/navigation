@@ -55,6 +55,10 @@ cmake -S . -B build -DP1_FMM_BACKEND_DIR="$HOME/fmm-backend/bin"
 
 2 号新增存储 PAL `p1_storage`：SQLite 保存用户偏好/收藏/历史，本地文件系统保存离线资源包；离线包用目录 + `manifest.json`（逐文件长度/SHA-256），安装走暂存目录 + 原子改名，`cmake --install` 把 `resources/offline/` 安装到 `share/p1-navigation/offline` 随程序分发。公共契约见 `include/contracts/StorageAdapter.h`，命令行 `p1-storage-cli`（info/packages/prefs/favorites/history/bench），CTest `storage-adapter`。**本机 Qt 6.11 预检 20/20、0 warning；统一 Ubuntu/Qt 6.4.2 构建与 CTest 尚未执行**，G7/X07 下载/更新协议待确认。详见 [存储适配说明](docs/storage-adapter.md)。
 
+## 第四次作业：渲染性能、内存与 Linux 证据
+
+5 号按 Navit `a27e0abef3a317d706ddee52779d114beb3cd377` 的 `graphics_methods`、显示顺序、`draw_mode` 单帧提交和 Qt 图片/路径绘制结构完善 LinuxRenderer：图元按索引排序并裁剪画布外内容，导航覆盖层适配明暗主题，渲染统计新增帧与缓存内存。基准程序按进程分出 P50/P95、等效 FPS、图像内存和 Linux 峰值 RSS；`tools/capture-linux-final.sh` 负责应用截图、地图/导航截图、分进程渲染基准及可选桌面录像。实现映射和复现步骤见 [第四次 LinuxRenderer 交付](docs/assignment-4-renderer-final.md)，对标状态见 [`NAVIT-20261217-5-renderer-final-01`](docs/benchmarks/navit/NAVIT-20261217-5-renderer-final-01.md)。Windows Qt 6.12 代码冒烟已通过；统一 Ubuntu 性能与 Navit 同场景比较仍受阻未测，不填写推测数字。
+
 ## 统一开发环境
 
 五人统一在 **Linux 桌面虚拟机**中开发和验证：Ubuntu Desktop **24.04 LTS（noble，amd64）**、Qt **6.4.2**、GCC/G++ **13.3.0**、CMake **3.28.3**（C++17）。安装、版本核对与复现步骤见 [统一开发环境](docs/development-environment.md)。1 号本机已完成虚拟机安装、版本核对、Qt 桌面窗口与 Qt Creator 构建验证；其他成员待复现，见 [实测记录](docs/environment/member-1-2026-10-26.md)。

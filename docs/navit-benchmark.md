@@ -69,6 +69,7 @@ Navit 是否支持某项任务、能否在相同计时边界观测，须在实�
 | `NAVIT-20261201-1-open-source-swap-01` / 2026-12-01 | 第三次作业开源化：偏航几何（3）、导航状态机与投影（4）、离线包安装（2）/ 1 授权 | 本组 2509995 + 本轮未提交修改；Navit 0.5.7 发行包（无源码） | 合成路线/事件流/随机米制点，种子 20261201 | 本组已测；Navit 受阻（无源码计时点）/ 投影不可比 / 离线包不适用 | 偏航查询中位 1.83 µs（20000 顶点）；导航事件 4.26 ns；投影 forward 约 110 ns；离线包安装 64 MiB 670→677 ms；与原实现结果一致 | [报告](benchmarks/navit/NAVIT-20261201-1-open-source-swap-01.md) |
 | `NAVIT-20261201-2-storage-adapter-01` / 2026-12-01 | StorageAdapter（SQLite/离线包）/ 2 | 本组本地未提交工作区；Navit 未安装，共同基线未建立 | 合成 `demo-basemap`（3 文件/1430 B）与 1 MiB 资源；真实 `test.osmx`（49 MB）仅功能冒烟，不进对比 | 受阻（未测） | 本机 Qt 6.11 预检 20/20、0 warning、安装分发与 CLI 冒烟通过；无统一 Ubuntu VM、无 Navit、无同源 Navit 基线，不计算性能差值 | [报告](benchmarks/navit/NAVIT-20261201-2-storage-adapter-01.md) |
 | `NAVIT-20261202-4-navigation-engine-01` / 2026-12-02 | 导航状态机五态、偏航重算、模拟回放 / 4 | 本组 main 3ea8cf7（Debug）；Navit 本机未安装（源候选 0.5.6；1 号基线 0.5.7 未部署本机） | 合成 9 帧轨迹端到端模拟导航场景（模拟数据，明确标注） | 本组已测；Navit 受阻（未测）/ 部分不适用 | 场景 3 次 0.74/0.73/0.73 s、RSS ≈11.3 MiB；CTest 27/27；Navit 引导推进/偏航重算/vehicle demo 等价能力未测，GeoClue2 vehicle 无对应插件不适用 | [报告](benchmarks/navit/NAVIT-20261202-4-navigation-engine-01.md) |
+| `NAVIT-20261217-5-renderer-final-01` / 2026-12-17 | 第四次作业 LinuxRenderer 性能、内存与采集 / 5 | 本组 `cdcabc5` + 未提交修改；Navit 源码 `a27e0abef3a317d706ddee52779d114beb3cd377` | 计划用同源场景、相同视野与图元密度比较两种渲染模式及 Navit | 受阻（未测） | Windows Qt 6.12 冒烟编译通过、6 项渲染测试退出码 0；Linux 帧耗时/峰值 RSS 与 Navit 同场景均未测，不填推测数字 | [报告](benchmarks/navit/NAVIT-20261217-5-renderer-final-01.md) |
 
 每次完成或受阻时更新索引和 `project.md` 的模块记录；算法试验还需在 `decision_log.md` 引用报告，将候选与正式方案区分。重要 AI 成果在 `ai_log.md` 记录摘要和报告 ID。阶段交付汇总全部模块，包括退化、未测和不适用项。
 
@@ -123,3 +124,4 @@ project.md / decision_log.md / ai_log.md 的引用与下一步：
 - 2026-12-03：[连续地图匹配高密度路网错路（A/B 试验）](benchmarks/navit/NAVIT-20261203-1-map-matching-01.md)，NAVIT-20261203-1-map-matching-01：新加坡 7 条路线 5752 点，错路率基线 7.17%、A 11.13%、B 3.13%，选定 B 清理后复测 2.64%；每点约 260–290 ms（三者相同）；Navit 无源码，受阻未测。
 - 2026-12-03：[地图页真实定位（GeoClue2）](benchmarks/navit/NAVIT-20261203-1-real-location-01.md)，NAVIT-20261203-1-real-location-01：适配器修正后启动到明确状态约 0.5 s（原 10 s 超时）；本机定位服务关闭未取得真实位置；Navit 0.5.7 无 GeoClue2 插件，不适用。
 - 2026-12-03：[定位到我的位置（GeoClue2 优先，IP 兜底）](benchmarks/navit/NAVIT-20261203-1-locate-me-01.md)，NAVIT-20261203-1-locate-me-01：本机 GeoClue2 被拒后 IP 定位约 1.1 s；Navit 无 IP/GeoClue2 来源，不适用。
+- 2026-12-17：[5 号第四次 LinuxRenderer 性能与内存](benchmarks/navit/NAVIT-20261217-5-renderer-final-01.md)，NAVIT-20261217-5-renderer-final-01：Navit `a27e0ab` 源码结构已核对，Windows Qt 6.12 代码冒烟通过；统一 Ubuntu 性能、峰值 RSS 与 Navit 同场景比较受阻未测，不计算差值。
