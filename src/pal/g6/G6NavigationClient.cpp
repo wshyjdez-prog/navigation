@@ -30,6 +30,19 @@ std::int64_t parseG6Timestamp(const QJsonValue& v) {
     return dt.isValid() ? dt.toMSecsSinceEpoch() : QDateTime::currentMSecsSinceEpoch();
 }
 
+// 从建会话/动作失败的回复提取可读错误：优先 JSON 里的 error.message/code，
+// 连接被拒等网络层错误没有 JSON 体，用 QNetworkReply::errorString() 兜底。
+QString replyErrorMessage(const QNetworkReply* reply, const QJsonObject& obj) {
+    const QString jsonMsg = errorMessage(obj);
+    if (!jsonMsg.isEmpty()) {
+        return jsonMsg;
+    }
+    if (reply && !reply->errorString().isEmpty()) {
+        return reply->errorString();
+    }
+    return QStringLiteral("未知网络错误");
+}
+
 } // namespace
 
 G6NavigationClient::G6NavigationClient(QObject* parent)
@@ -316,20 +329,21 @@ void G6NavigationClient::onSessionCreated(std::uint64_t navGen) {
     const QJsonObject obj = QJsonDocument::fromJson(reply->readAll()).object();
 
     if (code != 201) {
-        // 建会话失败 → 中止
+        // 建会话失败 → 中止（网络错误时用 errorString 兜底）
+        const QString reason = replyErrorMessage(reply, obj);
         status_ = contracts::NavigationStatus::Idle;
         currentRequestId_ = 0;
         stopped_ = true;
         contracts::NavigationError error;
         error.code = contracts::NavigationErrorCode::PlanningFailed;
-        error.message = errorMessage(obj);
+        error.message = reason;
         error.timestampMs = QDateTime::currentMSecsSinceEpoch();
         error.navigationId = navigationId_;
         error.source = contracts::SourceKind::Real;
         emit navigationErrorOccurred(error);
         emit statusChanged(status_, paused_);
         emitEvent(contracts::NavigationEventKind::NavigationAborted,
-                  QStringLiteral("G6 建会话失败: ") + errorMessage(obj));
+                  QStringLiteral("G6 建会话失败: ") + reason);
         return;
     }
 
@@ -370,7 +384,7 @@ void G6NavigationClient::onActionFinished(std::uint64_t navGen) {
         const QJsonObject obj = QJsonDocument::fromJson(reply->readAll()).object();
         contracts::NavigationError error;
         error.code = mapErrorCode(obj.value("error").toObject().value("code").toString());
-        error.message = errorMessage(obj);
+        error.message = replyErrorMessage(reply, obj);
         error.timestampMs = QDateTime::currentMSecsSinceEpoch();
         error.navigationId = navigationId_;
         error.source = contracts::SourceKind::Real;

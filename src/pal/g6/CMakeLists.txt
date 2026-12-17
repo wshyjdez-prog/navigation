@@ -26,3 +26,18 @@ target_link_libraries(p1-g6-client-demo PRIVATE p1_g6_client Qt6::Network)
 target_compile_options(p1-g6-client-demo PRIVATE
     "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
     "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+
+# 模拟服务测试：用本地 QTcpServer + G6 官方 examples 快照回归客户端完整链路，
+# 无需真实 G6 服务。examples JSON 已随仓库入库于 tests/fixtures/（证据入库）。
+if(BUILD_TESTING)
+    find_package(Qt6 6.4.2 EXACT REQUIRED COMPONENTS Test)
+    qt_add_executable(p1-g6-mock-tests tests/G6MockServiceTests.cpp)
+    target_link_libraries(p1-g6-mock-tests PRIVATE p1_g6_client Qt6::Test Qt6::Network)
+    target_compile_definitions(p1-g6-mock-tests PRIVATE
+        P1_G6_EXAMPLES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+    target_compile_options(p1-g6-mock-tests PRIVATE
+        "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
+        "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
+    add_test(NAME g6-mock COMMAND p1-g6-mock-tests)
+    set_tests_properties(g6-mock PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()

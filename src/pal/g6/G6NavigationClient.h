@@ -26,7 +26,7 @@
 //   - 信号在本对象线程发出。
 //
 // 配置：通过 setBaseUrl()/setToken() 设置 G6 服务地址与可选 Bearer 令牌；
-// 默认 http://127.0.0.1:8060，无令牌（本机受控联调）。
+// 默认 http://127.0.0.1:8060/（尾斜杠必须保留，否则拼接出的路径缺分隔符），无令牌（本机受控联调）。
 #include "contracts/NavigationController.h"
 #include "contracts/NavigationTypes.h"
 
@@ -67,7 +67,7 @@ public:
     ~G6NavigationClient() override;
 
     // ── 配置 ──────────────────────────────────────────────────────────
-    void setBaseUrl(const QUrl& url);        // 默认 http://127.0.0.1:8060
+    void setBaseUrl(const QUrl& url);        // 默认 http://127.0.0.1:8060/（无尾斜杠时自动补齐）
     void setToken(const QString& bearer);    // 可选 Bearer 令牌；空则不发送 Authorization
     QUrl baseUrl() const { return baseUrl_; }
 
@@ -143,7 +143,7 @@ private:
     QNetworkAccessManager* nam_;
     QTimer* pollTimer_;
 
-    QUrl baseUrl_{QStringLiteral("http://127.0.0.1:8060")};
+    QUrl baseUrl_{QStringLiteral("http://127.0.0.1:8060/")};
     QString token_;
 
     // 会话状态
