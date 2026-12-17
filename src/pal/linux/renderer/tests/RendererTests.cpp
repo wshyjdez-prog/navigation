@@ -28,6 +28,8 @@ private slots:
         QCOMPARE(result.stats.routeCount, scene.routes.size());
         QCOMPARE(result.stats.markerCount, scene.markers.size());
         QVERIFY(!result.stats.cacheHit);
+        QCOMPARE(result.stats.frameBytes, quint64(result.frame.sizeInBytes()));
+        QCOMPARE(result.stats.baseCacheBytes, quint64(result.baseCache.sizeInBytes()));
 
         QSet<QRgb> colors;
         for (int y = 0; y < result.frame.height(); y += 8) {
@@ -98,6 +100,12 @@ private slots:
         const auto guided = LinuxRenderer::render(
             scene, &navigation, output, RenderMode::Immediate, 2);
         QVERIFY(plain.frame != guided.frame);
+
+        auto darkScene = scene;
+        darkScene.darkMode = true;
+        const auto darkGuided = LinuxRenderer::render(
+            darkScene, &navigation, output, RenderMode::Immediate, 3);
+        QVERIFY(darkGuided.frame != guided.frame);
     }
 
     void latestAsyncRequestIsKept() {

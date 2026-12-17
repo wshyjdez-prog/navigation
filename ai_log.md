@@ -52,6 +52,7 @@
 | 46 | 4 | WorkBuddy 桌面应用 | GLM-5.3 | Agent 模式对话、第三方分析逐条源码核对、代码修复与测试、SSH 驱动虚拟机构建/CTest | 第三方核对四项修复（usePlanner 替换语义/短段真并段/折线一次性注入/轨迹弧长与帧字段）；记录补录（阈值确认原文、X06 DEC、我的理解格式） |
 | 47 | 4 | WorkBuddy 桌面应用 | GLM-5.3 | Agent 模式对话、第三方分析核对、VM 复测与基准运行、git/REST API 开 PR 并合并 | 三项修复：进度表 12-02 更新、Navit 报告原始数据落盘与基线自洽（d1e4f80 复测）、route-bench 分支入库（PR #26，DEC-20261202-4-route-bench-01） |
 | 48 | 4 | WorkBuddy 桌面应用 | 具体模型及应用版本未记录 | Agent 模式对话、G6 接口包解压泛读、G6Service 9 项验收 + 新版 fusion 三场景验证、代码编写、VirtualBox SSH 驱动虚拟机 cmake/ninja 编译与端到端联调、git push main | 第四次作业 G6 导航引擎接入：G6NavigationClient 适配层（实现 NavigationController）+ 字段映射文档 + 联调报告；提交 0ca8054 直接推 main（后续 9eb74dc 补进度表、本轮修复 stop/静默/failed/引导去重/超时等缺陷） |
+| 49 | 5 | Codex 桌面应用 | 具体模型及应用版本未记录 | 桌面对话、完整读取项目 README/规则、核对 Navit `a27e0ab` 源码、本机代码编辑、Windows Qt 6.12 独立冒烟编译测试、Git 差异检查 | 第四次作业 LinuxRenderer：Navit 显示顺序/单帧结构对齐、瓦片/路线/标记裁剪、明暗导航卡、内存统计、分进程基准与 Linux 截图/录屏脚本；统一 Ubuntu 与 Navit 性能比较如实记为受阻 |
 
 ## 1. AI使用详情
 
@@ -2273,3 +2274,41 @@ AI回答（要点）：
 是否采用，以及原因：三项均针对已核实的记录/证据缺口；测量为当前 main 重新实测（非回填旧数），报告修订注明口径变化。
 
 > 验证（2026-12-02，虚拟机 `~/navigation-m4gd`）：build-nav 全新构建 0 错误、4 号零警告（3 条既有警告为 2 号 ×2、5 号 ×1）；全量 CTest 29/29（288.59 s，voice-adapter 50.87 s 本次通过）；基准 `p1_algorithms_route_bench` 运行退出码 0、`cost_cross_verified: true`。
+
+### 对话 49：5 号第四次作业——LinuxRenderer 性能、内存与 Linux 证据
+
+对话编号：49（5 号；记录 ID：`20261217-member5-renderer-final-01`）
+
+日期：2026-12-17（Asia/Shanghai）。
+
+场景：5 号完成第四次作业的渲染性能、内存、UI 完善和 Linux 截图/视频配合，要求先完整读取项目 README，并按 Navit 源码完善实现。此前用户曾把任务口述为“第五次”，随后明确纠正为“5 号第四次”。
+
+工具：Codex 桌面应用；具体模型及应用版本未记录。桌面对话、项目规则/README 与 Navit 源码只读核对、本地代码编辑、Windows Qt 6.12.0 / MinGW GCC 13.1.0 Release 独立冒烟构建测试与 Git 差异检查。
+
+提示词（原文）：
+
+```text
+https://github.com/navit-gps/navit，完成第五次尽量按照源代码，我刚刚pull了在qt你看看是不是成功导入了
+```
+
+```text
+5号第四次
+```
+
+```text
+一定要读remade文件，我们的项目的
+```
+
+AI回答（要点）：
+
+> 已完整读取项目 README、协作规则、第四次职责和现有 Navit 记录。第四次 5 号只处理 LinuxRenderer 的渲染性能、内存、UI 与 Linux 证据，不重做 1–4 号算法/导航模块。
+>
+> 代码按 Navit `a27e0abef3a317d706ddee52779d114beb3cd377` 的 `graphics_methods`、显示列表、`draw_mode(begin/end)` 单帧周期和 Qt 后端结构完善：用索引排序瓦片/路线/标记，跳过画布外瓦片和路线并按标记文字保留安全裁剪边距；导航卡适配明暗主题；记录帧/底图缓存字节；基准按单模式单进程采集 `VmHWM`；Linux 脚本采集应用、业务截图、分进程基准和可选桌面录像。
+>
+> Windows Qt 6.12 临时独立工程编译当前渲染源码、测试和基准成功；6 项渲染测试退出码 0。该结果只证明代码级可编译与测试逻辑，不是统一 Ubuntu 24.04 / Qt 6.4.2 验收。统一环境未运行，`NAVIT-20261217-5-renderer-final-01` 状态保留“受阻（未测）”，未填写或推算 Linux/Navit 性能数字。
+
+我的理解：待用户自己填写。
+
+是否采用，以及原因：代码、测试、截图/录屏脚本和报告位于本地 `codex/member-5/navit-fifth` 工作区，尚未提交或推送；是否采用待用户确认。改动直接针对用户指定的第四次作业和 Navit 源码参考，保留现有公共接口与其他人模块，不复制 GPL v2 源码。
+
+对本组的实际价值：形成可与 Navit 源码结构逐项对照的 LinuxRenderer 第四次实现、可复现的 Linux 性能/内存采集入口和真实受阻记录；避免把 Windows 冒烟、图像缓冲区或未测值写成 Linux/Navit 验收结论。

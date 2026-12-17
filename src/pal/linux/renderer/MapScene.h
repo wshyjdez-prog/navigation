@@ -60,6 +60,7 @@ struct MapScene {
     QSizeF logicalSize{1024.0, 640.0};
     QString dataVersion;
     MapSource source = MapSource::Mock;
+    bool darkMode = false;
     QVector<MapTile> tiles;
     QVector<RouteLine> routes;
     QVector<MapMarker> markers;

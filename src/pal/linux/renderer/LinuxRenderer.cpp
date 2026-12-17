@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <numeric>
 #include <utility>
 
 namespace p1::renderer {
@@ -18,6 +19,16 @@ namespace {
 
 QColor markerColor(const MapMarker& marker) {
     return marker.color.isValid() ? marker.color : QColor(QStringLiteral("#4335BC"));
+}
+
+template <typename Items, typename Less>
+QVector<int> sortedIndices(const Items& items, Less less) {
+    QVector<int> indices(items.size());
+    std::iota(indices.begin(), indices.end(), 0);
+    std::sort(indices.begin(), indices.end(), [&](int left, int right) {
+        return less(items[left], items[right]);
+    });
+    return indices;
 }
 
 void drawBase(QImage& image, const MapScene& scene) {
@@ -29,12 +40,17 @@ void drawBase(QImage& image, const MapScene& scene) {
         image.width() / scene.logicalSize.width(),
         image.height() / scene.logicalSize.height());
 
-    QVector<MapTile> tiles = scene.tiles;
-    std::sort(tiles.begin(), tiles.end(), [](const MapTile& left, const MapTile& right) {
+    // Navit graphics keeps a sorted display list and starts drawing only after
+    // the frame is prepared. Sort lightweight indices so image payloads remain
+    // implicitly shared instead of copying tile containers each frame.
+    const auto order = sortedIndices(scene.tiles, [](const MapTile& left, const MapTile& right) {
         if (left.zOrder != right.zOrder) return left.zOrder < right.zOrder;
         return left.id < right.id;
     });
-    for (const auto& tile : tiles) {
+    const QRectF logicalRect(QPointF(), scene.logicalSize);
+    for (const int index : order) {
+        const auto& tile = scene.tiles[index];
+        if (!tile.target.intersects(logicalRect)) continue;
         painter.drawImage(tile.target, tile.image);
     }
 }
@@ -43,6 +59,12 @@ void drawNavigationOverlay(QPainter& painter,
                            const MapScene& scene,
                            const contracts::NavigationSnapshot* navigation) {
     if (!navigation) return;
+    const QColor cardBackground = scene.darkMode ? QColor(36, 34, 50, 244)
+                                                 : QColor(255, 255, 255, 236);
+    const QColor primaryText = scene.darkMode ? QColor(QStringLiteral("#F4F0FA"))
+                                              : QColor(QStringLiteral("#202335"));
+    const QColor secondaryText = scene.darkMode ? QColor(QStringLiteral("#C5BED2"))
+                                                : QColor(QStringLiteral("#625C73"));
 
     const qreal width = scene.logicalSize.width();
     QFont titleFont = painter.font();
@@ -55,16 +77,17 @@ void drawNavigationOverlay(QPainter& painter,
         // The top-left map menu occupies 16..72 px. Put guidance below it so
         // both remain readable instead of layering two cards on top of each other.
         const QRectF card(24, 84, qMin<qreal>(360, width - 48), 116);
-        painter.setPen(QPen(QColor(67, 53, 188, 70), 1));
-        painter.setBrush(QColor(255, 255, 255, 236));
+        painter.setPen(QPen(scene.darkMode ? QColor("#494056")
+                                           : QColor(67, 53, 188, 70), 1));
+        painter.setBrush(cardBackground);
         painter.drawRoundedRect(card, 14, 14);
         painter.setFont(titleFont);
-        painter.setPen(QColor(QStringLiteral("#202335")));
+        painter.setPen(primaryText);
         painter.drawText(card.adjusted(18, 12, -18, -64),
                          Qt::AlignLeft | Qt::AlignVCenter,
                          navigation->guidance->text);
         painter.setFont(bodyFont);
-        painter.setPen(QColor(QStringLiteral("#625C73")));
+        painter.setPen(secondaryText);
         const QString distance = navigation->remainingDistanceM
             ? (*navigation->remainingDistanceM >= 1000.0
                    ? QStringLiteral("剩余 %1 km").arg(*navigation->remainingDistanceM / 1000.0, 0, 'f', 1)
@@ -99,16 +122,23 @@ void drawOverlays(QPainter& painter,
     painter.scale(
         painter.device()->width() / scene.logicalSize.width(),
         painter.device()->height() / scene.logicalSize.height());
+    const QRectF sceneRect(QPointF(), scene.logicalSize);
 
-    QVector<RouteLine> routes = scene.routes;
-    std::sort(routes.begin(), routes.end(), [](const RouteLine& left, const RouteLine& right) {
+    const auto routeOrder = sortedIndices(scene.routes, [](const RouteLine& left, const RouteLine& right) {
         if (left.zOrder != right.zOrder) return left.zOrder < right.zOrder;
         return left.id < right.id;
     });
-    for (const auto& route : routes) {
+    for (const int routeIndex : routeOrder) {
+        const auto& route = scene.routes[routeIndex];
         QPainterPath path(route.points.first());
         for (int index = 1; index < route.points.size(); ++index) {
             path.lineTo(route.points[index]);
+        }
+        if (!path.controlPointRect()
+                 .adjusted(-route.width - 4, -route.width - 4,
+                           route.width + 4, route.width + 4)
+                 .intersects(sceneRect)) {
+            continue;
         }
         painter.setBrush(Qt::NoBrush);
         painter.setPen(QPen(QColor(255, 255, 255, 210), route.width + 3,
@@ -118,8 +148,7 @@ void drawOverlays(QPainter& painter,
         painter.drawPath(path);
     }
 
-    QVector<MapMarker> markers = scene.markers;
-    std::sort(markers.begin(), markers.end(), [](const MapMarker& left, const MapMarker& right) {
+    const auto markerOrder = sortedIndices(scene.markers, [](const MapMarker& left, const MapMarker& right) {
         if (left.zOrder != right.zOrder) return left.zOrder < right.zOrder;
         return left.id < right.id;
     });
@@ -127,7 +156,16 @@ void drawOverlays(QPainter& painter,
     markerFont.setPixelSize(12);
     markerFont.setBold(true);
     painter.setFont(markerFont);
-    for (const auto& marker : markers) {
+    for (const int markerIndex : markerOrder) {
+        const auto& marker = scene.markers[markerIndex];
+        // Keep a conservative margin for the full circle and the optional
+        // 160 px label, so a partially visible label is never culled.
+        if (!QRectF(marker.position, QSizeF())
+                 .adjusted(-marker.radius - 10, -marker.radius - 32,
+                           marker.radius + 170, marker.radius + 32)
+                 .intersects(sceneRect)) {
+            continue;
+        }
         if (marker.kind == MarkerKind::CurrentPosition) {
             painter.setPen(Qt::NoPen);
             QColor halo = markerColor(marker);
@@ -325,6 +363,8 @@ RenderResult LinuxRenderer::render(
     result.stats.routeCount = scene.routes.size();
     result.stats.markerCount = scene.markers.size();
     result.stats.outputSize = outputSize;
+    result.stats.frameBytes = frame.sizeInBytes();
+    result.stats.baseCacheBytes = base.sizeInBytes();
     result.stats.elapsedUs = timer.nsecsElapsed() / 1000;
     return result;
 }

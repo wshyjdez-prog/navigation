@@ -56,7 +56,8 @@ qint64 peakRssKiB() {
 QJsonObject measure(p1::renderer::RenderMode mode,
                     const p1::renderer::MapScene& scene,
                     const QSize& outputSize,
-                    int iterations) {
+                    int iterations,
+                    const p1::contracts::NavigationSnapshot* navigation = nullptr) {
     QVector<qint64> samples;
     samples.reserve(iterations);
     QImage cache;
@@ -64,16 +65,20 @@ QJsonObject measure(p1::renderer::RenderMode mode,
 
     for (int index = 0; index < 5; ++index) {
         const auto warmup = p1::renderer::LinuxRenderer::render(
-            scene, nullptr, outputSize, mode, 0, cache, cacheKey);
+            scene, navigation, outputSize, mode, 0, cache, cacheKey);
         cache = warmup.baseCache;
         cacheKey = warmup.baseCacheKey;
     }
 
     int cacheHits = 0;
+    quint64 maxFrameBytes = 0;
+    quint64 maxBaseCacheBytes = 0;
     for (int index = 0; index < iterations; ++index) {
         const auto result = p1::renderer::LinuxRenderer::render(
-            scene, nullptr, outputSize, mode, quint64(index + 1), cache, cacheKey);
+            scene, navigation, outputSize, mode, quint64(index + 1), cache, cacheKey);
         if (result.stats.cacheHit) ++cacheHits;
+        maxFrameBytes = std::max(maxFrameBytes, result.stats.frameBytes);
+        maxBaseCacheBytes = std::max(maxBaseCacheBytes, result.stats.baseCacheBytes);
         samples.push_back(result.stats.elapsedUs);
         cache = result.baseCache;
         cacheKey = result.baseCacheKey;
@@ -92,8 +97,14 @@ QJsonObject measure(p1::renderer::RenderMode mode,
     object.insert("medianUs", static_cast<double>(percentile(samples, 0.50)));
     object.insert("p95Us", static_cast<double>(percentile(samples, 0.95)));
     object.insert("meanUs", double(total) / samples.size());
+    const double medianUs = static_cast<double>(percentile(samples, 0.50));
+    object.insert("medianFps", medianUs > 0.0 ? 1000000.0 / medianUs : 0.0);
     object.insert("cacheHits", cacheHits);
-    object.insert("peakRssKiB", static_cast<double>(peakRssKiB()));
+    object.insert("frameBytes", static_cast<double>(maxFrameBytes));
+    object.insert("baseCacheBytes", static_cast<double>(maxBaseCacheBytes));
+    object.insert(
+        "imageBufferBytes",
+        static_cast<double>(maxFrameBytes + maxBaseCacheBytes));
     return object;
 }
 
@@ -101,7 +112,18 @@ QJsonObject measure(p1::renderer::RenderMode mode,
 
 int main(int argc, char** argv) {
     QGuiApplication app(argc, argv);
+    const QString requestedMode = argc > 1
+        ? QString::fromLocal8Bit(argv[1])
+        : QStringLiteral("all");
+    if (requestedMode != QStringLiteral("all") &&
+        requestedMode != QStringLiteral("cached-base") &&
+        requestedMode != QStringLiteral("immediate")) {
+        QTextStream(stderr) << "usage: p1-renderer-benchmark [all|cached-base|immediate]\n";
+        return 2;
+    }
+
     const auto scene = makeBenchmarkScene();
+    const auto navigation = p1::renderer::makeMockNavigationSnapshot();
     const QSize outputSize(1024, 640);
 
     QJsonObject root;
@@ -132,12 +154,21 @@ int main(int argc, char** argv) {
         "routePoints",
         scene.routes.isEmpty() ? 0 : scene.routes.front().points.size());
     root.insert("markers", scene.markers.size());
+    root.insert("navigationOverlay", true);
     root.insert("warmupIterations", 5);
     root.insert("iterations", 50);
-    root.insert("cachedBase", measure(
-        p1::renderer::RenderMode::CachedBase, scene, outputSize, 50));
-    root.insert("immediate", measure(
-        p1::renderer::RenderMode::Immediate, scene, outputSize, 50));
+    if (requestedMode == QStringLiteral("all") ||
+        requestedMode == QStringLiteral("cached-base")) {
+        root.insert("cachedBase", measure(
+            p1::renderer::RenderMode::CachedBase, scene, outputSize, 50, &navigation));
+    }
+    if (requestedMode == QStringLiteral("all") ||
+        requestedMode == QStringLiteral("immediate")) {
+        root.insert("immediate", measure(
+            p1::renderer::RenderMode::Immediate, scene, outputSize, 50, &navigation));
+    }
+    // VmHWM is process-wide. Run one mode per process when comparing RSS.
+    root.insert("processPeakRssKiB", static_cast<double>(peakRssKiB()));
 
     QTextStream out(stdout);
     out << QJsonDocument(root).toJson(QJsonDocument::Indented);
