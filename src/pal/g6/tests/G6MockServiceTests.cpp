@@ -200,13 +200,17 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(m_client->status() == NavigationStatus::OffRoute, 5000);
         QTRY_VERIFY_WITH_TIMEOUT(sawEvent(eventSpy, NavigationEventKind::OffRouteDetected), 5000);
 
-        // 3) 确认重算：客户端应已缓存 confirmation_id，requestReroute 触发 confirm_reroute
+        // 3) 确认重算：客户端应已缓存 confirmation_id，requestReroute 触发 confirm_reroute，
+        //    且下发的 confirmation_id 必须等于 G6 快照给出的编号（awaiting_confirmation.json 里的值）。
         m_client->requestReroute(p1::contracts::RerouteRequest{});
-        // 等待 mock 收到 confirm_reroute action
+        const QString expectedConfirmId =
+            QStringLiteral("4e6382cfc37e48ada9be480db9c07ea1:355");
         QTRY_VERIFY_WITH_TIMEOUT(
             [&]() {
                 for (const RecordedAction& a : m_server->actions()) {
-                    if (a.action == "confirm_reroute") return true;
+                    if (a.action == "confirm_reroute" && a.confirmationId == expectedConfirmId) {
+                        return true;
+                    }
                 }
                 return false;
             }(),
@@ -235,6 +239,11 @@ private slots:
         m_client->start(opts, req);
         QTRY_VERIFY_WITH_TIMEOUT(m_client->status() == NavigationStatus::Navigating, 5000);
 
+        // 1) 未暂停时 resume 应被拒绝（paused_ 为 false）
+        QVERIFY(!m_client->resume());
+
+        // 2) pause 下发 + 客户端进入暂停态：切换 mock 到 state=paused 的快照，
+        //    使客户端轮询到 paused 后 paused_ 置 true
         QVERIFY(m_client->pause());
         QTRY_VERIFY_WITH_TIMEOUT(
             [&]() {
@@ -244,9 +253,22 @@ private slots:
             }(),
             5000);
 
-        // resume 依赖 paused_ 标志；mock 的 ready.json 不置 paused，故这里不期望成功。
-        // 直接验证 resume 在当前（未暂停）状态下返回 false。
-        QVERIFY(!m_client->resume());
+        // 换成 paused 快照，让轮询回填 paused_=true
+        QJsonObject pausedSnap = loadJson("ready.json");
+        pausedSnap["state"] = "paused";
+        m_server->setSnapshotObjects({pausedSnap});
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->paused() == true, 5000);
+
+        // 3) 暂停后 resume 应成功，并下发 resume 动作
+        QVERIFY(m_client->resume());
+        QTRY_VERIFY_WITH_TIMEOUT(
+            [&]() {
+                for (const RecordedAction& a : m_server->actions())
+                    if (a.action == "resume") return true;
+                return false;
+            }(),
+            5000);
+
         m_client->stop();
     }
 
@@ -262,6 +284,9 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(m_client->status() == NavigationStatus::Navigating, 5000);
 
         QSignalSpy eventSpy(m_client, &G6NavigationClient::navigationEventOccurred);
+        QSignalSpy snapSpy(m_client, &G6NavigationClient::snapshotUpdated);
+        QSignalSpy statusSpy(m_client, &G6NavigationClient::statusChanged);
+
         m_client->stop();
         QTRY_VERIFY_WITH_TIMEOUT(
             [&]() {
@@ -274,6 +299,17 @@ private slots:
         // stop 后应有 NavigationStopped 事件、状态回到 Idle
         QVERIFY(m_client->status() == NavigationStatus::Idle);
         QVERIFY(sawEvent(eventSpy, NavigationEventKind::NavigationStopped));
+
+        // 静默性：stop 时恰好发一次 statusChanged(→Idle) + 一次 NavigationStopped；
+        // 之后轮询已停，即使 mock 还有候补快照，也不再收到 snapshotUpdated / statusChanged。
+        const int snapCountAfterStop = snapSpy.count();
+        const int statusCountAfterStop = statusSpy.count();
+        // 等待一段超过轮询周期（500ms×3）的时间，确认没有新增回流
+        QTest::qWait(1500);
+        QCOMPARE(snapSpy.count(), snapCountAfterStop);
+        QCOMPARE(statusSpy.count(), statusCountAfterStop);
+        // 事件也仅多出 NavigationStopped 这一次停止相关事件，无后续偏航/引导等
+        QCOMPARE(eventSpy.count(), 1);
     }
 
     // ── 多候选路线解析 + switch_route 下发 ──
@@ -336,6 +372,12 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(m_client->status() == NavigationStatus::Idle, 5000);
         QVERIFY(sawEvent(eventSpy, NavigationEventKind::NavigationAborted));
         QVERIFY(errSpy.count() >= 1);
+    }
+
+    // ── 默认 baseUrl 必须带尾斜杠（防"8060api/..."非法路径回归）──
+    void baseUrlDefaultHasTrailingSlash() {
+        G6NavigationClient c;
+        QVERIFY(c.baseUrl().toString().endsWith('/'));
     }
 
 private:

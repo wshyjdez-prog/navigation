@@ -6,6 +6,7 @@ PASS   : G6MockServiceTests::pauseResumeActions()
 PASS   : G6MockServiceTests::stopSendsActionAndSilences()
 PASS   : G6MockServiceTests::alternativeRoutesParsedAndSwitch()
 PASS   : G6MockServiceTests::failedLifecycleAborts()
+PASS   : G6MockServiceTests::baseUrlDefaultHasTrailingSlash()
 PASS   : G6MockServiceTests::cleanupTestCase()
-Totals: 7 passed, 0 failed, 0 skipped, 0 blacklisted, 1681ms
+Totals: 8 passed, 0 failed, 0 skipped, 0 blacklisted, 3661ms
 ********* Finished testing of G6MockServiceTests *********

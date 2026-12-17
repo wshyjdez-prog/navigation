@@ -20,11 +20,12 @@ cmake --build build --target p1_g6_client p1-g6-client-demo p1-g6-mock-tests -j2
 
 `p1-g6-mock-tests`：本地 QTcpServer 模拟 G6 服务，喂入 G6 官方 examples 快照（`ready → awaiting_confirmation → replanned`）外加自建 `ready_with_alternatives.json`（多候选），覆盖完整链路：
 
-- `fullSessionFlowWithReroute`：规划→导航→偏航→确认重算→RouteUpdated（含 confirm_reroute 动作下发断言）
-- `pauseResumeActions`：pause 动作下发、未暂停时 resume 拒绝
-- `stopSendsActionAndSilences`：stop 动作下发 + NavigationStopped 事件
+- `fullSessionFlowWithReroute`：规划→导航→偏航→确认重算→RouteUpdated（含 confirm_reroute 下发 + confirmation_id 精确比对）
+- `pauseResumeActions`：未暂停时 resume 拒绝；pause 下发 + 暂停态回填后 resume 成功下发
+- `stopSendsActionAndSilences`：stop 动作下发 + NavigationStopped 事件 + **停止后静默**（等待超轮询周期确认无快照/状态/事件回流）
 - `alternativeRoutesParsedAndSwitch`：多候选路线解析（3 条）+ switch_route 下发 + 非法 route_id 拒绝
 - `failedLifecycleAborts`：lifecycle=failed 时 NavigationAborted + 错误信号
+- `baseUrlDefaultHasTrailingSlash`：默认地址带尾斜杠（防拼接出 8060api/... 非法路径）
 
 ```
 PASS   : G6MockServiceTests::initTestCase()
@@ -33,8 +34,9 @@ PASS   : G6MockServiceTests::pauseResumeActions()
 PASS   : G6MockServiceTests::stopSendsActionAndSilences()
 PASS   : G6MockServiceTests::alternativeRoutesParsedAndSwitch()
 PASS   : G6MockServiceTests::failedLifecycleAborts()
+PASS   : G6MockServiceTests::baseUrlDefaultHasTrailingSlash()
 PASS   : G6MockServiceTests::cleanupTestCase()
-Totals: 7 passed, 0 failed, 0 skipped, 0 blacklisted, 1640ms
+Totals: 8 passed, 0 failed, 0 skipped, 0 blacklisted, 3561ms
 ```
 
 原始日志：`mock-tests.log`（本目录）。
