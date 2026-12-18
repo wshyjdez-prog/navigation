@@ -35,7 +35,7 @@ if(BUILD_TESTING)
     qt_add_executable(p1-g6-mock-tests tests/G6MockServiceTests.cpp)
     target_link_libraries(p1-g6-mock-tests PRIVATE p1_g6_client Qt6::Test Qt6::Network)
     target_compile_definitions(p1-g6-mock-tests PRIVATE
-        P1_G6_EXAMPLES_DIR="${CMAKE_SOURCE_DIR}/docs/g6-upstream/examples")
+        P1_G6_EXAMPLES_DIR="${PROJECT_SOURCE_DIR}/docs/g6-upstream/examples")
     target_compile_options(p1-g6-mock-tests PRIVATE
         "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
         "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")

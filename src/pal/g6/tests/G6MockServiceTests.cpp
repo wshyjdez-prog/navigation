@@ -70,6 +70,13 @@ public:
         actions_.clear();
     }
 
+    // 让后续 /snapshot 请求返回指定状态码（用于测 404/401 会话失效、500 网络错误等）。
+    // 置 0 恢复默认（200 + 正常快照）。
+    void setSnapshotStatusCode(int code, const QString& bodyJson = QString()) {
+        snapshotStatusCode_ = code;
+        snapshotStatusBody_ = bodyJson;
+    }
+
     const QList<RecordedAction>& actions() const { return actions_; }
 
 private slots:
@@ -92,7 +99,14 @@ private slots:
                     code = 201;
                     body = "{\"session_id\":\"mock-sid\",\"state\":\"calculating\",\"lifecycle\":\"active\"}";
                 } else if (isSnapshot) {
-                    if (snapshots_.isEmpty()) {
+                    if (snapshotStatusCode_ != 0) {
+                        // 注入状态码：模拟会话失效(404/401)或网络错误(500)等待测场景
+                        code = snapshotStatusCode_;
+                        body = snapshotStatusBody_.toUtf8();
+                        if (body.isEmpty()) {
+                            body = "{\"error\":{\"code\":\"SESSION_NOT_FOUND\",\"message\":\"mock injected status\"}}";
+                        }
+                    } else if (snapshots_.isEmpty()) {
                         body = "{}";
                     } else {
                         const int idx = qMin(snapshotCursor_, snapshots_.size() - 1);
@@ -142,6 +156,8 @@ private:
     QList<QJsonObject> snapshots_;
     int snapshotCursor_ = 0;
     QList<RecordedAction> actions_;
+    int snapshotStatusCode_ = 0;      // 0=不注入，正常返回快照
+    QString snapshotStatusBody_;      // 注入状态码时返回的 body
 };
 
 // 从导航事件 spy 里收集某类事件是否出现过。
@@ -166,6 +182,8 @@ private slots:
     void init() {
         m_client = new G6NavigationClient(this);
         m_client->setBaseUrl(QUrl(QStringLiteral("http://127.0.0.1:%1/").arg(m_server->port())));
+        // 每个用例重置注入状态码（上一个用例可能注入过 404/401/500）
+        m_server->setSnapshotStatusCode(0);
     }
 
     void cleanup() {
@@ -378,6 +396,107 @@ private slots:
     void baseUrlDefaultHasTrailingSlash() {
         G6NavigationClient c;
         QVERIFY(c.baseUrl().toString().endsWith('/'));
+    }
+
+    // ── 快照 404：会话失效应报错并中止，而非静默卡死 ──
+    void snapshot404Aborts() {
+        m_server->setSnapshotSequence({"ready.json"});
+        QSignalSpy errSpy(m_client, &G6NavigationClient::navigationErrorOccurred);
+        QSignalSpy eventSpy(m_client, &G6NavigationClient::navigationEventOccurred);
+
+        SessionOptions opts;
+        opts.trajectoryId = "route_0_5m";
+        p1::contracts::RoutePlanRequest req;
+        req.requestId = 1;
+        m_client->start(opts, req);
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->status() == NavigationStatus::Navigating, 5000);
+
+        // 注入 404（会话被服务端回收/重启）
+        m_server->setSnapshotStatusCode(404);
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->status() == NavigationStatus::Idle, 5000);
+        QVERIFY(errSpy.count() >= 1);
+        QVERIFY(sawEvent(eventSpy, NavigationEventKind::NavigationAborted));
+    }
+
+    // ── 快照 401：令牌失效应报错并中止 ──
+    void snapshot401Aborts() {
+        m_server->setSnapshotSequence({"ready.json"});
+        QSignalSpy errSpy(m_client, &G6NavigationClient::navigationErrorOccurred);
+
+        SessionOptions opts;
+        opts.trajectoryId = "route_0_5m";
+        p1::contracts::RoutePlanRequest req;
+        req.requestId = 1;
+        m_client->start(opts, req);
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->status() == NavigationStatus::Navigating, 5000);
+
+        m_server->setSnapshotStatusCode(401, "{\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"bad token\"}}");
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->status() == NavigationStatus::Idle, 5000);
+        QVERIFY(errSpy.count() >= 1);
+    }
+
+    // ── 连续网络错误(500) 达阈值后按连接丢失中止 ──
+    void repeatedNetworkErrorAborts() {
+        m_server->setSnapshotSequence({"ready.json"});
+        QSignalSpy errSpy(m_client, &G6NavigationClient::navigationErrorOccurred);
+        QSignalSpy eventSpy(m_client, &G6NavigationClient::navigationEventOccurred);
+
+        SessionOptions opts;
+        opts.trajectoryId = "route_0_5m";
+        p1::contracts::RoutePlanRequest req;
+        req.requestId = 1;
+        m_client->start(opts, req);
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->status() == NavigationStatus::Navigating, 5000);
+
+        // 注入 500（网络/服务错误）。轮询每 500ms 一次，10 次 ≈ 5s 内应中止。
+        m_server->setSnapshotStatusCode(500);
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->status() == NavigationStatus::Idle, 15000);
+        QVERIFY(errSpy.count() >= 1);
+        QVERIFY(sawEvent(eventSpy, NavigationEventKind::NavigationAborted));
+    }
+
+    // ── 暂停时处于 confirmed 偏航，应保留 OffRoute 而非被 paused 覆盖 ──
+    void pausedKeepsOffRoute() {
+        // 快照序列：navigating → confirmed 偏航（awaiting_confirmation）→ paused 且仍 confirmed
+        QJsonObject pausedConfirmed = loadJson("awaiting_confirmation.json");
+        pausedConfirmed["state"] = "paused";  // 暂停，但 deviation 仍 confirmed
+        m_server->setSnapshotObjects({loadJson("ready.json"), loadJson("awaiting_confirmation.json"),
+                                      pausedConfirmed, pausedConfirmed});
+
+        QSignalSpy statusSpy(m_client, &G6NavigationClient::statusChanged);
+
+        SessionOptions opts;
+        opts.trajectoryId = "route_0_5m";
+        opts.rerouteStrategy = "delayed";
+        p1::contracts::RoutePlanRequest req;
+        req.requestId = 1;
+        m_client->start(opts, req);
+
+        // 先进入 OffRoute（confirmed 偏航）
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->status() == NavigationStatus::OffRoute, 5000);
+        // 暂停态下的 confirmed 偏航仍应保持 OffRoute（不被 paused 覆盖成 Navigating）
+        QTRY_VERIFY_WITH_TIMEOUT(m_client->paused() == true, 5000);
+        QVERIFY(m_client->status() == NavigationStatus::OffRoute);
+    }
+
+    // ── routeCount 越界拒绝：报错但不发 NavigationAborted，且不建会话 ──
+    void routeCountOutOfRangeRejected() {
+        m_server->setSnapshotSequence({"ready.json"});
+        QSignalSpy errSpy(m_client, &G6NavigationClient::navigationErrorOccurred);
+        QSignalSpy eventSpy(m_client, &G6NavigationClient::navigationEventOccurred);
+
+        SessionOptions opts;
+        opts.trajectoryId = "route_0_5m";
+        opts.routeCount = 9;  // 越界
+        p1::contracts::RoutePlanRequest req;
+        req.requestId = 1;
+        const std::uint64_t rid = m_client->start(opts, req);
+        QCOMPARE(rid, 0ull);
+        QVERIFY(errSpy.count() >= 1);
+        // 不应发 NavigationAborted（导航未开始）
+        QVERIFY(!sawEvent(eventSpy, NavigationEventKind::NavigationAborted));
+        // 状态仍 Idle（没进入 Planning）
+        QVERIFY(m_client->status() == NavigationStatus::Idle);
     }
 
 private:

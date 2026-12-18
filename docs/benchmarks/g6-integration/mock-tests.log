@@ -7,6 +7,11 @@ PASS   : G6MockServiceTests::stopSendsActionAndSilences()
 PASS   : G6MockServiceTests::alternativeRoutesParsedAndSwitch()
 PASS   : G6MockServiceTests::failedLifecycleAborts()
 PASS   : G6MockServiceTests::baseUrlDefaultHasTrailingSlash()
+PASS   : G6MockServiceTests::snapshot404Aborts()
+PASS   : G6MockServiceTests::snapshot401Aborts()
+PASS   : G6MockServiceTests::repeatedNetworkErrorAborts()
+PASS   : G6MockServiceTests::pausedKeepsOffRoute()
+PASS   : G6MockServiceTests::routeCountOutOfRangeRejected()
 PASS   : G6MockServiceTests::cleanupTestCase()
-Totals: 8 passed, 0 failed, 0 skipped, 0 blacklisted, 3661ms
+Totals: 13 passed, 0 failed, 0 skipped, 0 blacklisted, 11084ms
 ********* Finished testing of G6MockServiceTests *********

@@ -16,7 +16,9 @@ namespace {
 
 constexpr std::uint64_t kPollIntervalMs = 500;   // 快照轮询间隔（联调期，可调）
 constexpr int kHttpTimeoutMs = 5000;              // 网络超时（毫秒）
-constexpr int kNetworkErrorThreshold = 10;        // 连续网络错误达此数（≈5s）判定连接丢失并中止
+constexpr int kNetworkErrorThreshold = 10;        // 连续网络错误达此数判定连接丢失并中止
+// 注：判定耗时不固定——连接立刻失败（拒绝/重置）时约 10*0.5s≈5s；若服务卡住不响应，
+// 每次请求须等满 kHttpTimeoutMs(5s) 超时且期间不并发新请求，实际约 10*5s≈50s 才判定。
 
 // G6 返回的错误 message 提取（用于 reason 字段）。
 QString errorMessage(const QJsonObject& obj) {
@@ -104,7 +106,8 @@ std::uint64_t G6NavigationClient::start(const SessionOptions& options,
         error.navigationId = navigationId_;
         error.source = contracts::SourceKind::Real;
         emit navigationErrorOccurred(error);
-        emitEvent(contracts::NavigationEventKind::NavigationAborted, error.message);
+        // 仅报错，不发 NavigationAborted：此时导航尚未开始（Idle），不存在"被中断的导航"，
+        // 多发表面上似有一次导航中止，会让 UI 误判。
         return 0;
     }
     ++navigationId_;

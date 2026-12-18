@@ -26,6 +26,10 @@ cmake --build build --target p1_g6_client p1-g6-client-demo p1-g6-mock-tests -j2
 - `alternativeRoutesParsedAndSwitch`：多候选路线解析（3 条）+ switch_route 下发 + 非法 route_id 拒绝
 - `failedLifecycleAborts`：lifecycle=failed 时 NavigationAborted + 错误信号
 - `baseUrlDefaultHasTrailingSlash`：默认地址带尾斜杠（防拼接出 8060api/... 非法路径）
+- `snapshot404Aborts` / `snapshot401Aborts`：会话失效(404)/令牌失效(401) 报错并中止（不静默卡死）
+- `repeatedNetworkErrorAborts`：连续网络错误(500) 达阈值按连接丢失中止
+- `pausedKeepsOffRoute`：暂停时若处于 confirmed 偏航保留 OffRoute（不被 paused 覆盖）
+- `routeCountOutOfRangeRejected`：routeCount 越界拒绝，报错但不发 NavigationAborted、不建会话
 
 ```
 PASS   : G6MockServiceTests::initTestCase()
@@ -35,8 +39,13 @@ PASS   : G6MockServiceTests::stopSendsActionAndSilences()
 PASS   : G6MockServiceTests::alternativeRoutesParsedAndSwitch()
 PASS   : G6MockServiceTests::failedLifecycleAborts()
 PASS   : G6MockServiceTests::baseUrlDefaultHasTrailingSlash()
+PASS   : G6MockServiceTests::snapshot404Aborts()
+PASS   : G6MockServiceTests::snapshot401Aborts()
+PASS   : G6MockServiceTests::repeatedNetworkErrorAborts()
+PASS   : G6MockServiceTests::pausedKeepsOffRoute()
+PASS   : G6MockServiceTests::routeCountOutOfRangeRejected()
 PASS   : G6MockServiceTests::cleanupTestCase()
-Totals: 8 passed, 0 failed, 0 skipped, 0 blacklisted, 3561ms
+Totals: 13 passed, 0 failed, 0 skipped, 0 blacklisted, 10936ms
 ```
 
 原始日志：`mock-tests.log`（本目录）。
