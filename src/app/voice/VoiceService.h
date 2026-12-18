@@ -41,6 +41,9 @@ public:
     bool ttsReady() const { return ttsReady_; }
     bool asrReady() const { return asrReady_; }
     bool listening() const { return listenId_ != 0; }
+    // 应用内麦克风授权（本次会话有效），语音助手页与地图页语音按钮共用；系统级授权见 docs/voice-adapter.md。
+    bool microphoneConsent() const { return micConsent_; }
+    void setMicrophoneConsent(bool granted) { micConsent_ = granted; }
 
     // 返回请求 ID；0 表示被拒绝（原因经 errorOccurred 报告）。
     std::uint64_t speak(const QString& text, bool interrupt = false);
@@ -76,6 +79,7 @@ private:
     bool ttsReady_ = false;
     bool asrReady_ = false;
     std::uint64_t listenId_ = 0;
+    bool micConsent_ = false;
     std::uint64_t generation_ = 0;  // 丢弃旧实例残留的排队信号
 };
 

@@ -190,6 +190,23 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
             voiceBridge->announce(QStringLiteral("正在规划去%1的路线").arg(favorite->name),false);
         else voiceBridge->announce(workflow_->startPoint()?QStringLiteral("请先加载地图"):QStringLiteral("已将%1设为终点，请先设置起点").arg(favorite->name),true);
     });
+    // 地图页语音按钮：点一下开始聆听，再点结束；首次使用征得麦克风同意（与语音助手页共用）。
+    // 识别结果经 VoiceService::listenResult → 桥接解析指令，与语音助手页走同一路径。
+    QMetaObject::invokeMethod(map,"setVoiceControlAvailable",Q_ARG(bool,true),Q_ARG(QString,QString()));
+    auto mapVoiceStatus=[map](const QString& text){QMetaObject::invokeMethod(map,"showVoiceStatus",Q_ARG(QString,text));};
+    connect(map,SIGNAL(voiceControlRequested()),this,SLOT(toggleMapVoiceControl()));
+    connect(voice,&VoiceService::listeningChanged,map,[map](bool on){QMetaObject::invokeMethod(map,"setVoiceListening",Q_ARG(bool,on));});
+    connect(voice,&VoiceService::listenStarted,map,[mapVoiceStatus]{mapVoiceStatus(QStringLiteral("正在聆听…请说出指令，如“开始导航”“导航到公司”"));});
+    connect(voice,&VoiceService::listenPartial,map,[mapVoiceStatus](std::uint64_t,const QString& t){mapVoiceStatus(QStringLiteral("听到：%1 …").arg(t));});
+    connect(voiceBridge,&VoiceNavigationBridge::commandRecognized,map,[mapVoiceStatus](const VoiceCommand& c){
+        QString name=voiceCommandName(c.kind);
+        if(!c.argument.isEmpty()) name+=QStringLiteral("：")+c.argument;
+        mapVoiceStatus(c.kind==VoiceCommandKind::None?QStringLiteral("没有听懂“%1”，可以说“开始导航”“导航到公司”“放大”").arg(c.heard)
+                                                     :QStringLiteral("语音指令：%1（“%2”）").arg(name,c.heard));
+    });
+    // 只显示由地图按钮发起的那次 listen 的错误（无语音、超时、麦克风不可用等），播报错误不在此提示。
+    connect(voice,&VoiceService::errorOccurred,map,[this,mapVoiceStatus](std::uint64_t id,int,const QString& message){
+        if(id!=0&&id==mapListenId_) mapVoiceStatus(QStringLiteral("语音输入：")+message);});
     connect(voiceBridge,&VoiceNavigationBridge::zoomRequested,this,[this,map](bool in){
         setCurrentPage("map");QMetaObject::invokeMethod(map,in?"zoomIn":"zoomOut");});
     // 语音“打开/关闭语音播报”与地图页“播报”按钮、偏好三者一致。
@@ -495,6 +512,23 @@ bool MainWindow::navigateTo(QPointF destination,const QString& name,std::optiona
     bool ok=false;QMetaObject::invokeMethod(map_,"navigateNow",Q_RETURN_ARG(bool,ok));
     if(ok) notify(QStringLiteral("正在规划到 %1 的路线").arg(name));
     return ok;
+}
+
+void MainWindow::toggleMapVoiceControl() {
+#ifdef P1_VOICE_AVAILABLE
+    auto* voice=findChild<VoiceService*>("voiceService");
+    auto* map=registry_.contains("map")?registry_.value("map").widget:nullptr;
+    if(!voice||!map) return;
+    if(voice->listening()) {voice->stopListening();return;}
+    if(!confirmMicrophoneUse(this,voice)) {
+        QMetaObject::invokeMethod(map,"showVoiceStatus",Q_ARG(QString,QStringLiteral("未允许使用麦克风，语音控制未开始")));
+        return;
+    }
+    if(!voice->running()) voice->start(voice->options());
+    mapListenId_=voice->listen(8000);
+    if(mapListenId_==0)
+        QMetaObject::invokeMethod(map,"showVoiceStatus",Q_ARG(QString,QStringLiteral("语音服务未就绪，请稍后再试或在“语音助手”页检查麦克风")));
+#endif
 }
 
 bool MainWindow::restoreLastMap() {

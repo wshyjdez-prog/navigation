@@ -11,5 +11,7 @@ class VoiceService;
 class VoiceNavigationBridge;
 
 QWidget* createVoicePage(ui::Theme& theme, VoiceService* voice, VoiceNavigationBridge* bridge);
+// 首次使用麦克风时询问（本次会话有效，记在 VoiceService）；已同意直接返回 true。
+bool confirmMicrophoneUse(QWidget* parent, VoiceService* voice);
 
 }  // namespace p1::app

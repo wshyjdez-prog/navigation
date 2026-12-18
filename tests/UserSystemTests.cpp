@@ -362,6 +362,61 @@ private slots:
         QVERIFY(window.findChild<QPushButton*>("navigationVoice")->isChecked());
         QVERIFY(bridge->guidanceEnabled());
     }
+
+    // 地图页语音按钮：Piper 合成“开始导航”作为麦克风输入（Vosk 识别），点击按钮 → 聆听 → 指令 → 地图提示。
+    void mapVoiceButtonRecognizesCommand() {
+        const QString wav = dir_->filePath("start.wav");
+        {
+            app::VoiceService synth;
+            app::VoiceOptions o;
+            o.ttsBackend = "piper";
+            o.asrBackend = "none";
+            o.outputWavPath = wav;
+            synth.setOptions(o);
+            QSignalSpy done(&synth, &app::VoiceService::speakFinished);
+            QVERIFY(synth.speak(QStringLiteral("开始导航")) != 0);
+            QVERIFY(done.wait(60000));
+        }
+        ui::Theme theme;
+        app::MainWindow window(theme, nullptr, dir_->filePath("cache"));
+        auto* button = window.findChild<QPushButton*>("voiceControlButton");
+        auto* voice = window.findChild<app::VoiceService*>("voiceService");
+        auto* bridge = window.findChild<app::VoiceNavigationBridge*>("voiceNavigationBridge");
+        auto* map = window.findChild<QWidget*>("mapPage");
+        QVERIFY(button && voice && bridge && map);
+        QVERIFY(!button->isHidden());
+        QVERIFY(button->isEnabled());
+        QCOMPARE(button->accessibleName(), QStringLiteral("语音控制"));
+
+        app::VoiceOptions o;
+        o.ttsBackend = "piper";
+        o.asrBackend = "vosk";
+        o.inputWavPath = wav;
+        o.outputWavPath = dir_->filePath("reply.wav");
+        voice->setOptions(o);
+        voice->setMicrophoneConsent(true);  // 测试不弹授权对话框
+        QSignalSpy commands(bridge, &app::VoiceNavigationBridge::commandRecognized);
+        QSignalSpy listening(voice, &app::VoiceService::listeningChanged);
+        button->click();
+        QVERIFY(voice->listening());
+        QCOMPARE(button->accessibleName(), QStringLiteral("结束语音输入"));  // 聆听中
+        QVERIFY(commands.wait(60000));
+        const auto command = qvariant_cast<app::VoiceCommand>(commands.at(0).at(0));
+        qInfo() << "heard:" << command.heard;
+        QCOMPARE(int(command.kind), int(app::VoiceCommandKind::StartNavigation));
+        QTRY_VERIFY_WITH_TIMEOUT(!voice->listening(), 10000);
+        bool mapListening = true;
+        QVERIFY(QMetaObject::invokeMethod(map, "voiceListening", Q_RETURN_ARG(bool, mapListening)));
+        QVERIFY(!mapListening);
+        QCOMPARE(button->accessibleName(), QStringLiteral("语音控制"));
+        // 没有起终点：开始导航被拒绝，地图提示显示识别到的指令。
+        QCOMPARE(window.currentPageId(), QString("map"));
+        auto* canvas = window.findChild<QWidget*>("mapRenderCanvas");
+        QVERIFY(canvas);
+        QVERIFY2(canvas->property("mapNotice").toString().contains(QStringLiteral("开始导航")),
+                 qPrintable(canvas->property("mapNotice").toString()));
+        QVERIFY(!listening.isEmpty());
+    }
 #endif
 
 private:

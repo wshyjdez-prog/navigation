@@ -57,6 +57,8 @@ signals:
 public slots:
     void toggleMapOnly();
     void openPage(const QString& id) { setCurrentPage(id); }
+    // 地图页语音按钮：开始/结束一次语音输入（构建不含语音时为空操作）。
+    void toggleMapVoiceControl();
 protected:
     void resizeEvent(QResizeEvent* event) override;
 private:
@@ -87,6 +89,7 @@ private:
     QMap<QString, LazyPage> lazy_;
     QMap<QString, QPushButton*> buttons_;
     QString currentId_;
+    quint64 mapListenId_ = 0;  // 地图语音按钮发起的最近一次 listen
     UserDataService* userData_ = nullptr;  // 由 main（QApplication）或本窗口持有，存活期不短于窗口
     NavigationWorkflow* workflow_ = nullptr;
     QWidget* map_ = nullptr;

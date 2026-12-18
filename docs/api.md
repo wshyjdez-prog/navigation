@@ -43,8 +43,8 @@
 | --- | --- |
 | `p1::app::UserPage` | “收藏历史”页；只发意图信号：`navigateToRequested(geo, name)`、`setStartRequested(geo, name)`、`routeAgainRequested(start, end, startName, endName)`；槽 `requestAddFavorite(geo, suggestedName)` 打开命名对话框 |
 | `p1::app::OfflinePage` | “离线数据”页；列表/计划在 QtConcurrent，安装/更新/校验/删除经 2 号 `AsyncStorageService`；槽 `refresh/openSource/installFromDirectory/verifySelected/removeSelected/updateSelectedCandidate/cancelTask`，信号 `taskCompleted(kind, ok, message)`；任务中禁止并发读取 |
-| `p1::app::MainWindow` 新增 | `MainWindow(theme, parent, importCacheDirectory, UserDataService* = nullptr)`；`registerLazyPage(id, title, description, factory)`（首次打开才创建）；`navigateTo(destination, name, optional start, startName)`；`restoreLastMap()` 与信号 `restoreFinished(ok, message)`、`mapFramePublished()`；`constructionTrace()`（构造分段耗时） |
-| 地图页（`MapView.cpp` 内 `MapPage`）新增 | 槽 `navigateNow()`、`rerouteNow()`、`zoomIn()`、`zoomOut()`、`hasMap()`；信号 `favoriteRequested(geo, suggestedName)`（右键“收藏此地点…”、兴趣点“收藏…”）。应用层按字符串信号/`QMetaObject::invokeMethod` 调用 |
+| `p1::app::MainWindow` 新增 | `MainWindow(theme, parent, importCacheDirectory, UserDataService* = nullptr)`；槽 `toggleMapVoiceControl()`（地图语音按钮：授权 → 按需启动语音服务 → `listen(8000)`，聆听中再调用则结束）；`registerLazyPage(id, title, description, factory)`（首次打开才创建）；`navigateTo(destination, name, optional start, startName)`；`restoreLastMap()` 与信号 `restoreFinished(ok, message)`、`mapFramePublished()`；`constructionTrace()`（构造分段耗时） |
+| 地图页（`MapView.cpp` 内 `MapPage`）新增 | 槽 `navigateNow()`、`rerouteNow()`、`zoomIn()`、`zoomOut()`、`hasMap()`；信号 `favoriteRequested(geo, suggestedName)`（右键“收藏此地点…”、兴趣点“收藏…”）。语音按钮：信号 `voiceControlRequested()`，槽 `setVoiceControlAvailable(available, reason)`、`setVoiceListening(bool)`、`voiceListening()`、`showVoiceStatus(text)`；地图页不依赖语音模块，由 `MainWindow::toggleMapVoiceControl()` 接 `VoiceService`。应用层按字符串信号/`QMetaObject::invokeMethod` 调用 |
 
 ### 3.3 `p1::app::DriveNavigationController`（`src/app/voice/DriveNavigationController.h`）
 

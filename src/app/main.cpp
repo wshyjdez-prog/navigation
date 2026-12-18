@@ -105,6 +105,7 @@ int main(int argc, char* argv[]) {
         auto shots = std::make_shared<std::vector<Shot>>(std::vector<Shot>{
             {400, [] {}, "import-light"},
             {250, [&window] { window.setCurrentPage("components"); }, "components-light"},
+            {400, [&window] { window.setCurrentPage("map"); }, "map-light"},
             {250, [&window] { window.setCurrentPage("history"); }, "history-light"},
             {250, [&window] { window.setCurrentPage("offline"); }, "offline-light"},
             {250, [&window] { window.setCurrentPage("settings"); }, "settings-light"},

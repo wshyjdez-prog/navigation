@@ -377,7 +377,11 @@ public:
         searchButton_->setToolTip("搜索兴趣点（需先右键地图设置起点）");searchLayout->addWidget(searchButton_);
         layout->addWidget(searchArea,0,0,Qt::AlignTop|Qt::AlignRight);
         // 定位到我的位置 (bottom-right): GeoClue2 first, IP lookup when the system has no location.
-        auto* locateArea=new QWidget;locateArea->setObjectName("locateArea");auto* locateLayout=new QHBoxLayout(locateArea);locateLayout->setContentsMargins(0,0,16,16);
+        auto* locateArea=new QWidget;locateArea->setObjectName("locateArea");auto* locateLayout=new QVBoxLayout(locateArea);locateLayout->setContentsMargins(0,0,16,16);locateLayout->setSpacing(8);
+        // 1 号（第 4 次作业）：语音控制按钮，位于“定位”上方。地图页只发意图信号，语音服务由应用层接入；
+        // 构建不含语音时应用层不启用，按钮保持隐藏。
+        voiceButton_=button(QString());voiceButton_->setObjectName("voiceControlButton");voiceButton_->setIconSize(QSize(24,24));
+        voiceButton_->setAccessibleName("语音控制");voiceButton_->setToolTip(voiceIdleTip());voiceButton_->hide();locateLayout->addWidget(voiceButton_);
         locate_=button(QString());locate_->setObjectName("locateMeButton");locate_->setIconSize(QSize(24,24));locate_->setAccessibleName("定位到我的位置");
         locate_->setToolTip("定位到我的位置（系统定位不可用时用 IP 定位，城市级）");locateLayout->addWidget(locate_);
         layout->addWidget(locateArea,0,0,Qt::AlignBottom|Qt::AlignRight);
@@ -450,10 +454,12 @@ public:
                 p.end();crosshair.addPixmap(pixmap);
             }
             locate_->setIcon(crosshair);
-            locate_->setStyleSheet("QPushButton#locateMeButton{padding:0;min-width:42px;max-width:42px;min-height:42px;max-height:42px;}");};
+            locate_->setStyleSheet("QPushButton#locateMeButton{padding:0;min-width:42px;max-width:42px;min-height:42px;max-height:42px;}");
+            styleVoiceButton();};
         stylePopups();connect(&theme_,&Theme::changed,this,stylePopups);
         connect(searchButton_,&QPushButton::clicked,this,&MapPage::openSearch);
         connect(locate_,&QPushButton::clicked,this,&MapPage::locateMe);
+        connect(voiceButton_,&QPushButton::clicked,this,&MapPage::voiceControlRequested);
         connect(locator_,&app::CurrentLocation::progress,this,[this](const QString& text){workflowStatus_=text;noticeTimer_.stop();updateNotice();});
         connect(locator_,&app::CurrentLocation::located,this,&MapPage::showMyLocation);
         connect(locator_,&app::CurrentLocation::failed,this,[this](const QString& reason){
@@ -583,7 +589,25 @@ public slots:
     void zoomIn() {zoom(.8);}
     void zoomOut() {zoom(1.25);}
     bool hasMap() const {return projection_!=nullptr;}
+    // 语音控制按钮（应用层接入语音服务后调用）：available=false 时按钮禁用并以 reason 作提示。
+    void setVoiceControlAvailable(bool available, const QString& reason=QString()) {
+        voiceButton_->show();voiceButton_->setEnabled(available);
+        voiceButton_->setToolTip(available?voiceIdleTip():QStringLiteral("语音控制不可用：")+reason);
+    }
+    // 聆听中按钮改为品牌色实底，再点一下结束聆听。
+    void setVoiceListening(bool listening) {
+        if(voiceListening_==listening) return;
+        voiceListening_=listening;
+        voiceButton_->setAccessibleName(listening?QStringLiteral("结束语音输入"):QStringLiteral("语音控制"));
+        voiceButton_->setToolTip(listening?QStringLiteral("正在聆听，说完后再点一下结束"):voiceIdleTip());
+        styleVoiceButton();
+    }
+    bool voiceListening() const {return voiceListening_;}
+    // 语音状态/识别结果显示在地图提示区，6 秒后消退。
+    void showVoiceStatus(const QString& text) {workflowStatus_=text;noticeTimer_.stop();updateNotice();noticeTimer_.start();}
 signals:
+    // 点击地图语音按钮（开始或结束一次语音输入）。
+    void voiceControlRequested();
     void framePublished();
     void pageRequested(const QString& id);
     void toggleMapOnlyRequested();
@@ -591,6 +615,27 @@ signals:
     // 1 号（第 4 次作业）：右键“收藏此地点”/兴趣点“收藏”；x=经度, y=纬度。名称由应用层对话框确认。
     void favoriteRequested(QPointF geo, const QString& suggestedName);
 private:
+    static QString voiceIdleTip() {return QStringLiteral("语音控制：点一下后说出指令，如“开始导航”“导航到公司”“重新规划”“放大”“还有多远”");}
+    // 麦克风图标：空闲为品牌色线条；聆听中为品牌色实底 + onPrimary 线条。
+    void styleVoiceButton() {
+        const auto& c=theme_.colors();const QColor ink(voiceListening_?c.onPrimary:c.primary);
+        QIcon mic;
+        for(int size:{24,48}) {
+            QPixmap pixmap(size*2,size*2);pixmap.setDevicePixelRatio(2);pixmap.fill(Qt::transparent);
+            QPainter p(&pixmap);p.setRenderHint(QPainter::Antialiasing);p.scale(size/24.,size/24.);
+            p.setPen(QPen(ink,2.2,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(QRectF(8.5,2.5,7,12),3.5,3.5);
+            p.drawArc(QRectF(5,6,14,12),180*16,180*16);
+            p.drawLine(QPointF(12,18),QPointF(12,21.5));p.drawLine(QPointF(8.5,21.5),QPointF(15.5,21.5));
+            p.end();mic.addPixmap(pixmap);
+        }
+        voiceButton_->setIcon(mic);
+        const QString box="padding:0;min-width:42px;max-width:42px;min-height:42px;max-height:42px;";
+        voiceButton_->setStyleSheet(voiceListening_
+            ?QString("QPushButton#voiceControlButton{%1background:%2;border:1px solid %2;}QPushButton#voiceControlButton:hover{background:%3;}"
+                     "QPushButton#voiceControlButton:focus{border:2px solid %4;}").arg(box,c.primary,c.primaryHover,c.focus)
+            :QString("QPushButton#voiceControlButton{%1}").arg(box));
+    }
     QPointF geoPoint(QPointF fraction) const {
         const auto actual=aspectView(view_,canvas_->size());
         return mapUnproject({actual.left()+fraction.x()*actual.width(),actual.bottom()-fraction.y()*actual.height()});
@@ -988,6 +1033,7 @@ private:
     quint64 revision_=0,sourceRevision_=0;bool pending_=false;
     QFutureWatcher<Prepared>* watcher_=nullptr;QFutureWatcher<QVector<app::ImportResult>>* catalog_=nullptr;
     QImage cache_,tile_;QString key_,tileKey_,regionStatus_,workflowStatus_,lastStatus_;
+    QPushButton* voiceButton_=nullptr;bool voiceListening_=false;
     QPushButton* searchButton_=nullptr;QFrame* searchBar_=nullptr;QLineEdit* searchInput_=nullptr;QLabel* poiInfo_=nullptr;
     QVector<data::PoiHit> pois_;int selectedPoi_=-1;
     QFutureWatcher<std::pair<QVector<data::PoiHit>,QString>>* poiSearch_=nullptr;std::shared_ptr<std::atomic_bool> poiCancel_=std::make_shared<std::atomic_bool>(false);

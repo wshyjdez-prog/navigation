@@ -204,12 +204,7 @@ private:
         if (const auto id = voice_->speak(t, interrupt)) addLog(QStringLiteral("speak #%1  “%2”").arg(id).arg(t));
     }
     bool confirmMicrophone() {
-        if (micConsent_) return true;
-        // 应用内授权：首次使用麦克风时征得同意（本次会话有效）；系统级授权见 docs/voice-adapter.md。
-        const auto r = QMessageBox::question(this, QStringLiteral("使用麦克风"),
-            QStringLiteral("语音指令需要使用麦克风。音频只在本机离线识别，不保存、不上传。是否允许？"));
-        micConsent_ = r == QMessageBox::Yes;
-        return micConsent_;
+        return confirmMicrophoneUse(this, voice_);
     }
     void toggleListen() {
         ensureStarted();
@@ -260,10 +255,17 @@ private:
     QPushButton* listen_;
     QListWidget* log_;
     bool micChecked_ = false;
-    bool micConsent_ = false;
 };
 
 }  // namespace
+
+bool confirmMicrophoneUse(QWidget* parent, VoiceService* voice) {
+    if (voice->microphoneConsent()) return true;
+    const auto r = QMessageBox::question(parent, QStringLiteral("使用麦克风"),
+        QStringLiteral("语音指令需要使用麦克风。音频只在本机离线识别，不保存、不上传。是否允许？"));
+    voice->setMicrophoneConsent(r == QMessageBox::Yes);
+    return voice->microphoneConsent();
+}
 
 QWidget* createVoicePage(Theme& theme, VoiceService* voice, VoiceNavigationBridge* bridge) {
     return new VoicePage(theme, voice, bridge);
