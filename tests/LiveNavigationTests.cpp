@@ -1307,6 +1307,71 @@ private slots:
         QCOMPARE(s.flow.liveNavigation().routeRevision, std::uint64_t(2));
     }
 
+    void reroutePublishesCurrentMatchBeforeRequest() {
+        QByteArray xml("<osm version='0.6'>");
+        for (int i = 0; i < 7; ++i) {
+            xml += QString("<node id='%1' lat='%2' lon='%3'/>").arg(1 + i).arg(routeLat, 0, 'f', 7).arg(114.300 + i * 0.001, 0, 'f', 7).toUtf8();
+            xml += QString("<node id='%1' lat='%2' lon='%3'/>").arg(11 + i).arg(parallelLat, 0, 'f', 7).arg(114.300 + i * 0.001, 0, 'f', 7).toUtf8();
+        }
+        xml += "<way id='100'><nd ref='1'/><nd ref='2'/><nd ref='3'/><nd ref='4'/><nd ref='5'/><nd ref='6'/><nd ref='7'/><tag k='highway' v='residential'/></way>";
+        xml += "<way id='101'><nd ref='11'/><nd ref='12'/><nd ref='13'/><nd ref='14'/><nd ref='15'/><nd ref='16'/><nd ref='17'/><tag k='highway' v='residential'/></way>";
+        xml += "<way id='103'><nd ref='1'/><nd ref='11'/><tag k='highway' v='residential'/></way>";
+        xml += "<way id='104'><nd ref='7'/><nd ref='17'/><tag k='highway' v='residential'/></way></osm>";
+        Scenario s;
+        QVERIFY2(s.load(xml), qPrintable(s.flow.status()));
+        s.options.windowSize = 3;
+        QVERIFY2(s.start(), qPrintable(s.flow.status()));
+        QSignalSpy requests(&s.flow, &app::NavigationWorkflow::navigationRerouteRequested);
+        QSignalSpy results(&s.flow, &app::NavigationWorkflow::navigationRerouteFinished);
+        s.push(1, routeLat, 114.3005);
+        QVERIFY(s.waiting());
+        QVERIFY2(s.match(2, routeLat, 114.3015), qPrintable(s.flow.status()));
+        // After a gap (new window): driving west on the parallel road (about 10 m/s), 444 m from the
+        // route, then stopping just past node 114.303. The node nearest to the vehicle is now behind
+        // it; the old reroute started there (heading east) and could not be entered.
+        s.push(10, parallelLat, 114.3034);
+        QVERIFY(s.waiting());
+        int second = 11;
+        const auto oldRoute=s.flow.liveNavigation().routeId;
+        QMap<quint64,quint64> observed;
+        int order=0, matchOrder=0, requestOrder=0, resultOrder=0;
+        quint64 triggerSeq=0;
+        QObject observers;
+        QObject::connect(&s.flow,&app::NavigationWorkflow::navigationMatchUpdated,&observers,[&]{
+            const auto& live=s.flow.liveNavigation();
+            if (live.match && live.routeId==oldRoute) {
+                observed.insert(live.match->locationSeq,live.match->requestId);
+                matchOrder=++order;
+            }
+        });
+        QObject::connect(&s.flow,&app::NavigationWorkflow::navigationRerouteRequested,&observers,
+            [&](const contracts::RerouteRequest&) {requestOrder=++order;});
+        QObject::connect(&s.flow,&app::NavigationWorkflow::navigationRerouteFinished,&observers,
+            [&](const contracts::RoutePlanResult&,const QString&) {resultOrder=++order;});
+        for (const double lon : {114.3033, 114.3032, 114.3031, 114.3029}) {
+            triggerSeq=s.seq;
+            s.push(second++,parallelLat,lon);
+            QVERIFY2(await([&]{return observed.contains(triggerSeq);}),qPrintable(s.flow.status()));
+            if (!requests.isEmpty()) break;
+        }
+        QCOMPARE(requests.count(), 1);
+        QVERIFY2(await([&] { return results.count() == 1; }), qPrintable(s.flow.status()));
+        const auto result = qvariant_cast<contracts::RoutePlanResult>(results[0][0]);
+        QVERIFY2(result.route.has_value(), qPrintable(results[0][1].toString()));
+        const auto reroute=qvariant_cast<contracts::RerouteRequest>(requests[0][0]);
+        QVERIFY(reroute.locationSeq && *reroute.locationSeq==triggerSeq && observed.contains(triggerSeq));
+        QVERIFY(reroute.previousRouteId && *reroute.previousRouteId==oldRoute);
+        QCOMPARE(result.requestId,reroute.requestId);
+        QCOMPARE(result.route->requestId,reroute.requestId);
+        QCOMPARE(result.route->routeId,s.flow.liveNavigation().routeId);
+        QVERIFY(matchOrder>0 && matchOrder<requestOrder && requestOrder<resultOrder);
+        const auto& route = s.flow.state().route;
+        QVERIFY(std::abs(route.first().y() - parallelLat) < 1e-6);
+        QVERIFY2(route.size() >= 2 && route[1].x() < route[0].x(), "the new route continues west, the way the vehicle is heading");
+        QVERIFY(std::abs(route.first().x() - 114.3029) < 0.0001);  // starts where the vehicle is
+        QCOMPARE(s.flow.liveNavigation().routeRevision, std::uint64_t(2));
+    }
+
     void deviationAndReroute() {
         Scenario s;
         QVERIFY2(s.load(),qPrintable(s.flow.status()));

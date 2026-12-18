@@ -1,6 +1,9 @@
 #include "app/MainWindow.h"
 #include "ui/common/Theme.h"
 #include <QApplication>
+#ifdef Q_OS_LINUX
+#include "algorithms/fmm/ResidentFmmSession.h"
+#endif
 #include <QCommandLineParser>
 #include <QDir>
 #include <QScreen>
@@ -9,6 +12,9 @@
 
 int main(int argc, char* argv[]) {
     QApplication app(argc,argv);
+#ifdef Q_OS_LINUX
+    p1::algorithms::ResidentFmmExitDrain residentExitDrain;
+#endif
     QApplication::setStyle("Fusion");
     QCoreApplication::setApplicationName("p1-navigation");
     QCoreApplication::setApplicationVersion("0.2.0");

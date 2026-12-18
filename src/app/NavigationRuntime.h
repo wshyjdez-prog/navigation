@@ -3,6 +3,8 @@
 #include "algorithms/core/BoostAStar.h"
 #include "algorithms/fmm/FmmClient.h"
 #include <QPointF>
+#include <QDeadlineTimer>
+#include <algorithm>
 #include <QTemporaryDir>
 #include <stdexcept>
 
@@ -23,6 +25,18 @@ public:
     MatchingNetworkError(algorithms::FmmStatus status, const QString& message)
         : std::runtime_error(message.toStdString()), status(status) {}
     const algorithms::FmmStatus status;
+};
+
+struct MatchingPreparation {
+    explicit MatchingPreparation(const algorithms::Cancellation& cancel, int timeoutMs) : token(cancel), deadline(timeoutMs, Qt::PreciseTimer) {}
+    algorithms::Cancellation token;
+    QDeadlineTimer deadline;
+
+    void check() const {
+        if (token && token->load()) throw MatchingNetworkError(algorithms::FmmStatus::Cancelled, "已取消");
+        if (deadline.hasExpired()) throw MatchingNetworkError(algorithms::FmmStatus::TimedOut, "匹配资源准备超时");
+    }
+    int interval(int max) const { return int(std::clamp(deadline.remainingTime(),qint64(0),qint64(max))); }
 };
 
 MatchingNetwork prepareMatchingNetwork(const RoadNetwork&, const algorithms::model::GraphData&,

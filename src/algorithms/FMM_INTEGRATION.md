@@ -194,7 +194,7 @@ CTest 中真实样例将输出三条道路序列、点数和本次调用耗时�
 
 合并 main 前的根回归为 4/5，ui-contracts 失败，当时根 CMake 尚未引入算法子目录。该结果保留为历史验收记录。
 
-合并 `origin/main`（`9cc04b1`）后，当前根 CMake 已通过 `add_subdirectory(src/algorithms)` 纳入算法模块。`P1_ALGORITHMS_BUILD_ASTAR`、`P1_ALGORITHMS_BUILD_QT_ADAPTER`、`P1_ALGORITHMS_BUILD_FMM_ADAPTER` 仍默认 OFF，算法部分默认只构建 P0 模型及启用 BUILD_TESTING 时的模型测试；RoutePlanner/MapMatcher 的主程序装配尚未完成。用户已确认合并后的 Ubuntu 独立算法 CTest 5/5、根工程 CTest 7/7、失败 0，依赖 libbz2-dev、libosmium2-dev 已补齐。本次未提供新的原始日志、运行耗时或构建模式，故不附加这些结论；之前 evidence-20261101-145035 的根 4/5 日志仍是合并前证据。下列命令保留供后续复现，本轮不重跑；根回归不能替代独立算法适配器测试：
+在固定提交 `9cc04b1` 的历史验证中，根 CMake 已纳入算法模块，当时 RoutePlanner/MapMatcher 尚未接入主程序。该提交的 Ubuntu 独立算法 CTest 5/5、根工程 7/7 由用户确认。合并前根 4/5 日志保留于 evidence-20261101-145035。下列命令用于历史复现。第四次作业采用本页后面的发布版安装流程。
 
 ```bash
 bash <<'BASH'
@@ -219,3 +219,54 @@ BASH
 - 五号：内部几何为网络坐标，须按数据集投影转换后消费，并保留共享只读句柄；正式渲染数据交接尚未进行。
 - 一号：通过模块目标 `p1_algorithms_fmm` 装配具体 matcher；根工程注册和 UI 接线本轮未修改。
 - 下一步：独立模块及官方合成样例验收已通过，可安排与四五号的样例接口联调；实际接线尚未发生。合并后的根回归已由用户确认 7/7；真实路网投影/UBODT 来源和路线偏离量未就绪前，不宣称已完成完整真实导航联调。未开发页面、FMM 引擎重写、压力框架或其他成员模块。
+
+## Linux 资源缓存与常驻匹配
+
+固定外部 FMM 版本为 `19ef34e1f57ff2f2484231aa0d01dfffea986ec1`。使用 `tools/build-fmm-backend.sh` 构建外部 `fmm`、`ubodt_gen` 和 `libFMMLIB.so`。构建根工程时通过 `P1_FMM_SOURCE_DIR` 指定固定版本的源码，通过 `P1_FMM_LIBRARY` 指定对应共享库。使用源码归档时先校验归档和库的指纹。Linux 构建需要 GDAL 开发头、Qt Core 和原有外部 FMM 依赖。交付的 `p1-fmm-worker` 和 `p1-fmm-guard` 安装在应用同级 `bin/`，Worker 的安装运行路径包括同前缀 `lib/`，共享库随其安装。外部 CLI 解析顺序为绝对路径环境变量 `P1_FMM_EXECUTABLE` / `P1_UBODT_EXECUTABLE`、应用相邻的 `../libexec`、显式 CMake 路径 `P1_FMM_BACKEND_DIR`、`PATH`。发布版建议使用下方同前缀布局。
+
+默认连续导航经过真实 Worker。缺少 Worker 或 Guard 时导航显示资源准备错误。受调用方明确指定的另一 CLI 仍走受管 CLI；批量匹配始终使用真实 CLI。Linux 来宾需要内核 pidfd、可执行的用户运行时目录 `/run/user/<uid>` 和本地 `flock` 文件系统。标准 CMake Release 无故障注入选项和实验探针。
+
+默认缓存为 `$XDG_CACHE_HOME/p1-navigation/fmm-assets-v2`，未设置 XDG 时使用 `~/.cache/p1-navigation/fmm-assets-v2`。`P1_FMM_CACHE_DIR` 可指定一个绝对的本地目录，缓存叶目录由用户所有且权限为 `0700`。总逻辑上限为 2 GiB，最多 32 条，单代上限 768 MiB，至少保留 128 MiB 文件系统可用空间。可通过 `P1_FMM_CACHE_BYTES` 下调总上限。缓存键包含图快照、匹配模式、投影、UBODT 阈值、CLI 文件 SHA-256 和构建期 FMM 库身份。首次跨进程命中校验封存资产 SHA-256。目录共享租约防止淘汰正在使用的代次。
+
+同一 Linux 用户最多一名真实 Worker。正常退出先清理 Qt 延迟销毁对象，再用最多 2 s 观察常驻槽及私有 CSV 目录结算。应用强退由 Guard 回收 Worker 和其 CSV 工作目录。私有 Shapefile/UBODT 孤儿由下一次同根写入清理，持久代由有界缓存管理。较大图、G6 实际联调和性能证据按项目验收报告分别记录。
+
+### 发布版安装与验收
+
+先准备固定版本的源码、`fmm`、`ubodt_gen`、`libFMMLIB.so`，核对原始 SHA-256，并随外部 FMM 分发其许可声明。构建使用 Qt 6.4.2、GCC 13、CMake 3.28.3 或以上、Ninja 和 pkg-config，依赖 Boost 及 Serialization、GDAL、SQLite、Expat、zlib、bzip2、libarchive 和 libosmium 的开发文件。安装态验收使用 Ubuntu 24.04.5 与 `-DP1_BUILD_VOICE=OFF`。完整语音按语音文档另行启用与验收。
+
+```bash
+# 将这三个路径换成目标机上的实际绝对路径。
+prefix=/path/to/p1-install
+fmm_source=/path/to/pinned-fmm-source
+fmm_prefix=/path/to/pinned-fmm-binaries
+cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DP1_BUILD_VOICE=OFF -DP1_FMM_BACKEND_DIR:PATH= \
+  -DP1_FMM_SOURCE_DIR="$fmm_source" -DP1_FMM_LIBRARY="$fmm_prefix/lib/libFMMLIB.so"
+cmake --build build-release
+cmake --install build-release --prefix "$prefix"
+install -d "$prefix/libexec"
+install -m 755 "$fmm_prefix/bin/fmm" "$fmm_prefix/bin/ubodt_gen" "$prefix/libexec/"
+```
+
+应用、Guard 和 Worker 位于 `bin/`，CLI 位于 `libexec/`，同版本 `libFMMLIB.so` 位于 `lib/`。Worker 的安装 `RUNPATH` 为 `$ORIGIN/../lib`。如果外部 CLI 含上游绝对构建 `RUNPATH`，应在安装副本上替换为相同的 `$ORIGIN/../lib`，再保存部署后摘要。使用已装的 CMake 可修改 ELF 中原有的路径项。
+
+```bash
+cat > relocate-fmm-cli.cmake <<'EOF'
+file(RPATH_CHANGE FILE "${PROGRAM}" OLD_RPATH "${OLD_PATH}" NEW_RPATH "$ORIGIN/../lib")
+EOF
+for tool in fmm ubodt_gen; do
+  exe="$prefix/libexec/$tool"
+  old=$(readelf -d "$exe" | sed -n 's/.*\(RUNPATH\|RPATH\).*\[\(.*\)\]/\2/p')
+  if [ -n "$old" ] && [ "$old" != '$ORIGIN/../lib' ]; then
+    cmake -DPROGRAM="$exe" -DOLD_PATH="$old" -P relocate-fmm-cli.cmake
+  fi
+  env -u LD_LIBRARY_PATH ldd "$exe"
+done
+env -u LD_LIBRARY_PATH ldd "$prefix/bin/p1-fmm-worker"
+env -u LD_LIBRARY_PATH -u LD_PRELOAD -u P1_FMM_EXECUTABLE -u P1_UBODT_EXECUTABLE \
+  "$prefix/bin/p1-navigation"
+```
+
+若工具原来没有 RPATH 项，应从固定源码构建并设置 `CMAKE_BUILD_WITH_INSTALL_RPATH=ON` 和 `CMAKE_INSTALL_RPATH='$ORIGIN/../lib'`，随后复核动态依赖。运行验收时 `ldd` 与实际加载记录均应将各后端的 FMMLIB 解析至发布前缀，并确认 Qt 6、GDAL 与 Boost Serialization 的系统运行库可用。发布机需有图形会话、`/run/user/<uid>`、pidfd 和支持目录 `flock` 的本地缓存文件系统。
+
+在独立 XDG 缓存下打开一份已经导入的真实路网，地图上右键设置两个或多个轨迹点，经菜单执行地图匹配。再设置起终点，选择模拟定位，启动导航并观察匹配结果，最后用停止按钮及正常关闭窗口结束。匹配资产目录应仅保留持久代，私有窗口和 Guard、Worker PID 应结算。验收口径和性能来源见 [3 号交付实测](../../docs/verification/member3-fmm-release.md)。

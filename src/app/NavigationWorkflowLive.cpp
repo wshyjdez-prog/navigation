@@ -1,6 +1,8 @@
 #include "progress/SegmentProjection.h"
 #include "NavigationWorkflow.h"
 #include "NavigationRuntime.h"
+#include <QCoreApplication>
+#include <QDir>
 #include "algorithms/qt/FmmMapMatcher.h"
 #include "contracts/LocationSource.h"
 #include "navigation/MockLocationSource.h"
@@ -31,6 +33,7 @@ constexpr double maxFixDisplacementM = 40.0;
 
 struct PreparedNavigation {
     MatchingNetwork matching;
+    QString residentExecutable;
     std::shared_ptr<const GraphData> graph;
     navigation::TrackLoadResult replay;
     FmmStatus failure = FmmStatus::ExecutionFailed;
@@ -464,6 +467,21 @@ struct NavigationWorkflow::Live {
                         return result;
                     }
                 }
+#ifdef Q_OS_LINUX
+                // An explicitly different CLI remains a supported backend for this session.
+                const auto standard = NavigationWorkflow::matchingBackend("fmm");
+                if (config.fmmExecutable.isEmpty() || config.fmmExecutable == standard ||
+                    (!standard.isEmpty() && QFileInfo(config.fmmExecutable).canonicalFilePath() ==
+                                            QFileInfo(standard).canonicalFilePath())) {
+                    const QDir binaries(QCoreApplication::applicationDirPath());
+                    result.residentExecutable = binaries.filePath("p1-fmm-worker");
+                    if (!QFileInfo(result.residentExecutable).isExecutable() ||
+                        !QFileInfo(binaries.filePath("p1-fmm-guard")).isExecutable()) {
+                        result.error = QStringLiteral("连续匹配后端缺少 p1-fmm-worker 或 p1-fmm-guard");
+                        return result;
+                    }
+                }
+#endif
                 if (profile == RouteMode::Driving)
                     result.graph = std::make_shared<const GraphData>(NavigationWorkflow::drivingGraph(*snapshot, token));
                 else result.graph = std::shared_ptr<const GraphData>(snapshot, &snapshot->graph());
@@ -529,7 +547,7 @@ struct NavigationWorkflow::Live {
         successfulSpan = false;
         firstMatch.invalidate();
         matcher = std::make_unique<algorithms::FmmMapMatcher>(
-            std::move(config), std::move(transform), options.windowSize, &owner);
+            std::move(config), std::move(transform), options.windowSize, &owner, std::move(result.residentExecutable));
         matcher->setReferenceRoute(state.routeId, owner.state_.routeGeometry);
         matcher->setAdaptiveError(algorithms::FmmAdaptiveError{});
         matcher->setRouteSnap(true);

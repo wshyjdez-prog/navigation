@@ -39,6 +39,8 @@ class FmmMapMatcher final : public contracts::MapMatcher {
 public:
     FmmMapMatcher(FmmConfig config, FmmCoordinateTransform transform,
                   std::size_t windowSize = 16, QObject* parent = nullptr);
+    FmmMapMatcher(FmmConfig config, FmmCoordinateTransform transform, std::size_t windowSize,
+                  QObject* parent, QString residentExecutable);
     ~FmmMapMatcher() override;
     // Owner thread only. requestId must be positive and strictly increasing.
     // locationSeq may start at 0; subsequent samples must strictly increase.

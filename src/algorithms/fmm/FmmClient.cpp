@@ -1,4 +1,11 @@
 #include "fmm/FmmClient.h"
+#include <QDeadlineTimer>
+#ifdef Q_OS_LINUX
+#include "ResidentFmmSession.h"
+#include "ScopedChild.h"
+#else
+namespace p1::algorithms { class ResidentFmmSession { public: class Transaction; }; }
+#endif
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QElapsedTimer>
@@ -102,7 +109,8 @@ FmmResult parseFmmOutput(const QByteArray& bytes, std::size_t expectedPoints) {
 }
 
 static FmmResult runFmmProcess(const FmmConfig& config, const std::vector<FmmPoint>& points,
-                 const FmmCancellation& cancel, const FmmWindowParameters& window) {
+                 const FmmCancellation& cancel, const FmmWindowParameters& window,
+                 ResidentFmmSession::Transaction* session) {
     const double radius = window.radius.value_or(config.radius);
     const double gpsError = window.gpsError.value_or(config.gpsError);
     QElapsedTimer clock;
@@ -134,10 +142,17 @@ static FmmResult runFmmProcess(const FmmConfig& config, const std::vector<FmmPoi
             return finish(FmmStatus::InvalidConfiguration, QStringLiteral("Missing absolute executable/network/UBODT path"));
     if (!QFileInfo(config.executable).isExecutable())
         return finish(FmmStatus::InvalidConfiguration, QStringLiteral("FMM program is not executable"));
-    QTemporaryDir temp; // system local temp directory, removed after worker finishes
-    if (!temp.isValid()) return finish(FmmStatus::ExecutionFailed, QStringLiteral("Cannot create local temporary directory"));
-    const auto gpsPath = temp.filePath(QStringLiteral("trajectory.csv"));
-    const auto outputPath = temp.filePath(QStringLiteral("matched.csv"));
+#ifdef Q_OS_LINUX
+    const auto windowPath = session ? session->windowTemplate() : QString();
+    if (session && windowPath.isEmpty())
+        return finish(FmmStatus::ExecutionFailed, QStringLiteral("Cannot create resident FMM workspace"));
+    auto temp = session ? std::make_shared<QTemporaryDir>(windowPath) : std::make_shared<QTemporaryDir>();
+#else
+    auto temp = std::make_shared<QTemporaryDir>();
+#endif
+    if (!temp->isValid()) return finish(FmmStatus::ExecutionFailed, QStringLiteral("Cannot create local temporary directory"));
+    const auto gpsPath = temp->filePath(QStringLiteral("trajectory.csv"));
+    const auto outputPath = temp->filePath(QStringLiteral("matched.csv"));
     QByteArray input("id;geom\n1;LINESTRING(");
     for (std::size_t i = 0; i < points.size(); ++i) {
         if (i) input += ',';
@@ -148,10 +163,14 @@ static FmmResult runFmmProcess(const FmmConfig& config, const std::vector<FmmPoi
     if (!gps.open(QIODevice::WriteOnly) || gps.write(input) != input.size() || !gps.flush())
         return finish(FmmStatus::ExecutionFailed, QStringLiteral("Cannot write FMM input"));
     gps.close();
-    QProcess process; // created and destroyed on THIS worker, never GUI thread
-    process.setWorkingDirectory(temp.path());
-    process.setProcessChannelMode(QProcess::MergedChannels);
-    process.start(config.executable, {QStringLiteral("--network"), config.networkFile,
+#ifdef Q_OS_LINUX
+    if (session) {
+        const auto reply = session->exchange(config, gpsPath, outputPath, radius, gpsError, temp);
+        if (reply.status != FmmStatus::Matched) return finish(reply.status, reply.message);
+    } else if (const auto* managed=std::get_deleter<p1::algorithms::managed::SealOwner>(config.resources)) {
+        using namespace p1::algorithms::managed;
+        const QDeadlineTimer deadline(qMax<qint64>(0,config.timeoutMs-clock.elapsed()),Qt::PreciseTimer);
+        const auto child=run(config.executable,{QStringLiteral("--network"), config.networkFile,
         QStringLiteral("--network_id"), QStringLiteral("id"),
         QStringLiteral("--source"), QStringLiteral("source"),
         QStringLiteral("--target"), QStringLiteral("target"),
@@ -162,33 +181,67 @@ static FmmResult runFmmProcess(const FmmConfig& config, const std::vector<FmmPoi
         QStringLiteral("--radius"), QString::number(radius, 'g', 17),
         QStringLiteral("--error"), QString::number(gpsError, 'g', 17),
         QStringLiteral("--reverse_tolerance"), QString::number(config.reverseTolerance, 'g', 17),
-        QStringLiteral("--log_level"), config.collectLoadTiming ? QStringLiteral("2") : QStringLiteral("4")});
-    if (!process.waitForStarted(qMin(config.timeoutMs, 3000)))
-        return finish(FmmStatus::ExecutionFailed, process.errorString());
-    auto collectLog = [&] {
-        result.processLog += QString::fromUtf8(process.readAll());
-        if (result.processLog.size() > 16384) result.processLog = result.processLog.right(16384);
-    };
-    while (process.state() != QProcess::NotRunning) {
-        process.waitForFinished(50);
-        collectLog();
-        if (cancelled(cancel) || clock.elapsed() >= config.timeoutMs) {
-            process.kill();
-            process.waitForFinished(); // reaped on worker, never GUI
+        QStringLiteral("--log_level"), config.collectLoadTiming ? QStringLiteral("2") : QStringLiteral("4")},temp->path(),
+                             deadline,cancel,managed->lease,0,temp);
+        result.processLog=QString::fromUtf8(child.log);
+        if (child.outcome==Outcome::Cancelled) return finish(FmmStatus::Cancelled,child.message);
+        if (child.outcome==Outcome::TimedOut) return finish(FmmStatus::TimedOut,child.message);
+        if (child.outcome!=Outcome::Finished || !child.exitedNormally || child.exitCode!=0)
+            return finish(FmmStatus::ExecutionFailed,
+                child.message.isEmpty() ? QString("FMM subprocess failed: %1").arg(child.exitCode) : child.message);
+    } else
+#endif
+    {
+        QProcess process; // created and destroyed on THIS worker, never GUI thread
+        process.setWorkingDirectory(temp->path());
+        process.setProcessChannelMode(QProcess::MergedChannels);
+        process.start(config.executable, {QStringLiteral("--network"), config.networkFile,
+            QStringLiteral("--network_id"), QStringLiteral("id"),
+            QStringLiteral("--source"), QStringLiteral("source"),
+            QStringLiteral("--target"), QStringLiteral("target"),
+            QStringLiteral("--ubodt"), config.ubodtFile,
+            QStringLiteral("--gps"), gpsPath, QStringLiteral("--output"), outputPath,
+            QStringLiteral("--output_fields"), QStringLiteral("opath,cpath,pgeom,mgeom,error"),
+            QStringLiteral("--candidates"), QString::number(config.candidates),
+            QStringLiteral("--radius"), QString::number(radius, 'g', 17),
+            QStringLiteral("--error"), QString::number(gpsError, 'g', 17),
+            QStringLiteral("--reverse_tolerance"), QString::number(config.reverseTolerance, 'g', 17),
+            QStringLiteral("--log_level"), config.collectLoadTiming ? QStringLiteral("2") : QStringLiteral("4")});
+        if (!process.waitForStarted(qMin(config.timeoutMs, 3000)))
+            return finish(FmmStatus::ExecutionFailed, process.errorString());
+        auto collectLog = [&] {
+            result.processLog += QString::fromUtf8(process.readAll());
+            if (result.processLog.size() > 16384) result.processLog = result.processLog.right(16384);
+        };
+        while (process.state() != QProcess::NotRunning) {
+            process.waitForFinished(50);
             collectLog();
-            return cancelled(cancel) ? finish(FmmStatus::Cancelled, QStringLiteral("Cancelled"))
-                : finish(FmmStatus::TimedOut, QStringLiteral("FMM subprocess timeout"));
+            if (cancelled(cancel) || clock.elapsed() >= config.timeoutMs) {
+                process.kill();
+                process.waitForFinished(); // reaped on worker, never GUI
+                collectLog();
+                return cancelled(cancel) ? finish(FmmStatus::Cancelled, QStringLiteral("Cancelled"))
+                    : finish(FmmStatus::TimedOut, QStringLiteral("FMM subprocess timeout"));
+            }
         }
+        collectLog();
+        if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
+            return finish(FmmStatus::ExecutionFailed, QStringLiteral("FMM subprocess failed: %1").arg(process.exitCode()));
     }
-    collectLog();
-    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
-        return finish(FmmStatus::ExecutionFailed, QStringLiteral("FMM subprocess failed: %1").arg(process.exitCode()));
     QFile output(outputPath);
-    // Upstream returns exit code 0 for some invalid configs: fresh output is mandatory.
-    if (!output.open(QIODevice::ReadOnly) || output.size() > 4 * 1024 * 1024)
+    constexpr qint64 maxOutput = 4 * 1024 * 1024;
+    const QFileInfo outputInfo(outputPath);
+    const bool regular = outputInfo.isFile() && !outputInfo.isSymLink();
+    if (!regular || !output.open(QIODevice::ReadOnly) || output.size() > maxOutput) {
         return finish(FmmStatus::InvalidOutput, QStringLiteral("Missing or oversized fresh FMM output"));
+    }
+    const auto bytes = output.read(maxOutput + 1);
+    if (bytes.size() > maxOutput || output.error() != QFileDevice::NoError ||
+        (session && !bytes.endsWith('\n'))) {
+        return finish(FmmStatus::InvalidOutput, QStringLiteral("Incomplete or oversized FMM CSV"));
+    }
     const auto log = result.processLog;
-    result = parseFmmOutput(output.readAll(), points.size());
+    result = parseFmmOutput(bytes, points.size());
     result.processLog = log;
     if (config.collectLoadTiming) {
         static const QRegularExpression timing(
@@ -198,7 +251,8 @@ static FmmResult runFmmProcess(const FmmConfig& config, const std::vector<FmmPoi
         const double seconds = duration.captured(1).toDouble(&ok);
         if (ok && std::isfinite(seconds) && seconds >= 0) result.ubodtLoadMs = seconds * 1000;
     }
-    if (result.status == FmmStatus::Matched && !config.p0EdgeIds.empty()) {
+    if ((result.status == FmmStatus::Matched || (session && result.status == FmmStatus::NoMatch &&
+         !result.observationEdges.empty())) && !config.p0EdgeIds.empty()) {
         auto mapIds = [&](const std::vector<FmmEdgeId>& ids, std::vector<model::EdgeId>& mapped) {
             for (const auto id : ids) {
                 const auto found = config.p0EdgeIds.find(id.value);
@@ -208,8 +262,9 @@ static FmmResult runFmmProcess(const FmmConfig& config, const std::vector<FmmPoi
             return true;
         };
         if (!mapIds(result.completePath, result.p0CompletePath) ||
-            !mapIds(result.observationEdges, result.p0ObservationEdges))
+            !mapIds(result.observationEdges, result.p0ObservationEdges)) {
             return finish(FmmStatus::InvalidOutput, QStringLiteral("FMM road ID missing from explicit P0 mapping"));
+        }
     }
     if (cancelled(cancel)) return finish(FmmStatus::Cancelled, QStringLiteral("Cancelled"));
     return finish(result.status, result.message);
@@ -233,7 +288,8 @@ std::optional<FmmResourceTimes> inspectFiles(const FmmResourceSeal& files, FmmRe
 }
 
 void verifyFiles(const FmmConfig& config, const FmmCancellation& cancel,
-                 const FmmResourceTimes& before, FmmResourceReport& report) {
+                 const FmmResourceTimes& before, FmmResourceReport& report,
+                 const QDeadlineTimer* deadline) {
     report.scanned = true;
     QElapsedTimer timer;
     timer.start();
@@ -245,7 +301,7 @@ void verifyFiles(const FmmConfig& config, const FmmCancellation& cancel,
             report.reason = QStringLiteral("资源核验已取消");
             return false;
         }
-        if (report.scanMs >= config.auditBudgetMs) {
+        if (report.scanMs >= config.auditBudgetMs || (deadline && deadline->hasExpired())) {
             report.health = Health::ScanFailed;
             report.reason = QStringLiteral("资源完整性核验超过总时间预算");
             return false;
@@ -293,10 +349,10 @@ void verifyFiles(const FmmConfig& config, const FmmCancellation& cancel,
 }
 }
 
-FmmResult runFmm(const FmmConfig& config, const std::vector<FmmPoint>& points,
+static FmmResult runFmmImpl(const FmmConfig& config, const std::vector<FmmPoint>& points,
                  const FmmCancellation& cancel, const FmmAuditRequest& audit,
-                 const FmmWindowParameters& window) {
-    if (!config.resources) return runFmmProcess(config, points, cancel, window);
+                 const FmmWindowParameters& window, ResidentFmmSession::Transaction* session) {
+    if (!config.resources) return runFmmProcess(config, points, cancel, window, session);
     FmmResourceReport report;
     auto failure = [&](FmmStatus status, const QString& reason) {
         FmmResult result;
@@ -309,28 +365,56 @@ FmmResult runFmm(const FmmConfig& config, const std::vector<FmmPoint>& points,
         return result;
     };
     const auto start = inspectFiles(*config.resources, report);
-    if (!start) return failure(FmmStatus::InvalidConfiguration, report.reason);
+    if (!start) {
+#ifdef Q_OS_LINUX
+        if (session) session->invalidate();
+#endif
+        return failure(FmmStatus::InvalidConfiguration, report.reason);
+    }
     if (cancelled(cancel)) return failure(FmmStatus::Cancelled, QStringLiteral("Cancelled"));
     FmmResourceTimes known;
     for (std::size_t i = 0; i < known.size(); ++i) known[i] = (*config.resources)[i].mtime;
     if (audit.knownTimes) known = *audit.knownTimes;
-    if (audit.due || *start != known || audit.blocked) {
+    bool identityChanged = false;
+    const QDeadlineTimer* deadline = nullptr;
+#ifdef Q_OS_LINUX
+    identityChanged = session && session->needsResourceAudit(config);
+    if (session) deadline = &session->deadline();
+#endif
+    if (audit.due || *start != known || audit.blocked || identityChanged) {
+#ifdef Q_OS_LINUX
+        if (session && (*start != known || audit.blocked)) session->invalidate();
+#endif
         if (audit.blocked || !audit.mayScan) {
             report.health = Health::Deferred;
             report.reason = audit.blocked ? QStringLiteral("资源核验预算已用完，请停止并重新开始导航")
                                           : QStringLiteral("等待下一次资源完整性核验");
             return failure(FmmStatus::ExecutionFailed, report.reason);
         }
-        verifyFiles(config, cancel, *start, report);
-        if (report.health == Health::Corrupt) return failure(FmmStatus::InvalidConfiguration, report.reason);
+        verifyFiles(config, cancel, *start, report, deadline);
+        if (report.health == Health::Corrupt) {
+    #ifdef Q_OS_LINUX
+        if (session) session->invalidate();
+#endif
+            return failure(FmmStatus::InvalidConfiguration, report.reason);
+        }
         if (report.health != Health::Verified)
             return failure(cancelled(cancel) ? FmmStatus::Cancelled : FmmStatus::ExecutionFailed, report.reason);
     }
-    auto result = runFmmProcess(config, points, cancel, window);
+    auto result = runFmmProcess(config, points, cancel, window, session);
     report.backendTimeout = result.status == FmmStatus::TimedOut;
     const auto after = inspectFiles(*config.resources, report); // also after cancellation and child reaping
+    bool changed = after && *after != *start;
+#ifdef Q_OS_LINUX
+    changed = changed || (after && session && !session->resourcesUnchanged(config));
+#endif
+    if (!after || changed) {
+#ifdef Q_OS_LINUX
+        if (session) session->invalidate();
+#endif
+    }
     if (!after) return failure(FmmStatus::InvalidConfiguration, report.reason);
-    if (*after != *start) {
+    if (changed) {
         report.health = Health::Deferred;
         report.times.reset();
         report.reason = QStringLiteral("匹配期间资源元数据改变，等待核验");
@@ -339,4 +423,20 @@ FmmResult runFmm(const FmmConfig& config, const std::vector<FmmPoint>& points,
     result.resource = report;
     return result;
 }
+
+FmmResult runFmm(const FmmConfig& config, const std::vector<FmmPoint>& points,
+                 const FmmCancellation& cancel, const FmmAuditRequest& audit,
+                 const FmmWindowParameters& window) {
+    return runFmmImpl(config, points, cancel, audit, window, nullptr);
+}
+
+#ifdef Q_OS_LINUX
+FmmResult runFmmResident(const FmmConfig& config, const std::vector<FmmPoint>& points,
+                 const FmmCancellation& cancel, const FmmAuditRequest& audit,
+                 const FmmWindowParameters& window, ResidentFmmSession& session) {
+    return session.transact(config,cancel,[&](ResidentFmmSession::Transaction& transaction) {
+        return runFmmImpl(config,points,cancel,audit,window,&transaction);
+    });
+}
+#endif
 } // namespace p1::algorithms
