@@ -1,0 +1,11 @@
+P1 Navigation - offline package sample (demo-basemap)
+=====================================================
+
+The files in this package are synthetic demonstration data generated for the
+P1 Linux navigation project. They are not extracted from any real map and do
+not describe real places.
+
+License: CC0-1.0 (public domain dedication) for the synthetic data and text.
+
+The manifest.json in this directory lists each file, its byte length and its
+SHA-256. The StorageAdapter verifies both before installing a package.

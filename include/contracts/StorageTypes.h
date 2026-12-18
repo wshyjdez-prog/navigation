@@ -30,7 +30,8 @@ enum class StorageErrorCode : std::uint8_t {
     CorruptData,         // 清单/哈希/长度/数据库完整性不符
     UnsupportedVersion,  // 清单 schema 或数据库 user_version 高于本程序
     Busy,                // SQLite 被其他连接占用，超时
-    Cancelled            // 调用方通过 callbacks.cancelled() 取消
+    Cancelled,           // 调用方通过 callbacks.cancelled() 取消
+    VersionConflict      // 版本冲突：例如未允许的降级（追加值，不改变既有编号）
 };
 
 const char* toString(StorageErrorCode code);
@@ -83,8 +84,9 @@ struct OfflineFileInfo {
     QString mediaType;
 };
 
-// 离线包的来源：随应用安装的只读包，或用户数据目录下的已安装包。
-enum class PackageSource : std::uint8_t { Bundled = 0, Installed = 1 };
+// 离线包的来源：随应用安装的只读包、用户数据目录下的已安装包，
+// 或只存在于 G7 来源（本地离线仓库/镜像）中的候选包（尚未安装）。
+enum class PackageSource : std::uint8_t { Bundled = 0, Installed = 1, Remote = 2 };
 
 const char* toString(PackageSource source);
 
@@ -176,6 +178,93 @@ struct HistoryEntry {
     qint64 occurredAtMs = 0;
 };
 
+// ---------------------------------------------------------------------------
+// 离线包版本比对与增量更新（G7/X07 下载、存储、更新的数据约定）
+// ---------------------------------------------------------------------------
+
+// 候选包相对本地已安装包的版本关系；只比较版本，不表示安装状态。
+enum class PackageVersionRelation : std::uint8_t {
+    Invalid = 0, // 版本字符串或 versionCode 不合法，无法比较
+    Older = 1,
+    Same = 2,
+    Newer = 3
+};
+
+const char* toString(PackageVersionRelation relation);
+
+// 更新动作：由检查结果与文件清单比对得出，调用方可直接据此提示用户。
+enum class PackageUpdateAction : std::uint8_t {
+    Install = 0,   // 未安装：直接安装
+    Update = 1,    // 已安装且候选更新：只传输变化文件
+    Reinstall = 2, // 版本相同但清单内容不同：按增量方式修复
+    Downgrade = 3, // 候选更旧，且调用方允许降级
+    UpToDate = 4,  // 版本与内容都一致，无需操作
+    Blocked = 5    // 候选更旧，但调用方不允许降级
+};
+
+const char* toString(PackageUpdateAction action);
+
+// 单个包内文件在本次更新中的变化类别。
+enum class PackageFileChangeKind : std::uint8_t {
+    Unchanged = 0,
+    Added = 1,
+    Modified = 2,
+    Removed = 3
+};
+
+const char* toString(PackageFileChangeKind kind);
+
+// 一条文件变化；Removed 条目的 bytes 为 0、sha256 为空。
+struct PackageFileChange {
+    QString path;
+    PackageFileChangeKind kind = PackageFileChangeKind::Unchanged;
+    qint64 bytes = 0;
+    QString sha256;
+};
+
+// 增量更新计划：已安装包清单与候选包清单逐文件比对的结果。
+// changes 只包含非 Unchanged 条目，按 path 升序；计数与字节数覆盖全部候选文件。
+struct PackageUpdatePlan {
+    QString packageId;
+    PackageUpdateAction action = PackageUpdateAction::UpToDate;
+    PackageVersionRelation relation = PackageVersionRelation::Invalid;
+    bool installed = false;
+    // 本地来源是随应用分发的只读包：更新会在用户目录新建可写副本。
+    bool installedReadOnly = false;
+    QString installedVersion;
+    int installedVersionCode = 0;
+    QString availableVersion;
+    int availableVersionCode = 0;
+    QVector<PackageFileChange> changes;
+    int addedCount = 0;
+    int modifiedCount = 0;
+    int removedCount = 0;
+    int unchangedCount = 0;
+    qint64 addedBytes = 0;
+    qint64 modifiedBytes = 0;
+    qint64 unchangedBytes = 0;
+
+    // 需要从来源传输的字节数（新增 + 修改）；unchangedBytes 为本地可复用部分。
+    qint64 transferBytes() const { return addedBytes + modifiedBytes; }
+    // 面向界面的单行中文摘要，可直接显示或写日志。
+    QString summary() const;
+};
+
+struct PackageUpdateOptions {
+    // 允许安装比本地更旧的版本（回滚到指定旧包）。
+    bool allowDowngrade = false;
+    // 发布前重新逐文件校验长度与 SHA-256（默认 true）。
+    bool verifyAfterUpdate = true;
+    // 复用本地已安装包中内容未变化的文件，只传输变化文件（增量更新的核心）；
+    // 关闭后等价于整包重新传输。
+    bool reuseUnchangedFiles = true;
+};
+
+// 版本比较：两侧 versionCode 均 >0 且不等时以它为序；否则按点分数字段比较。
+// 候选版本为空或含非法字符、或两侧都无可用版本信息时返回 Invalid。
+PackageVersionRelation relatePackageVersions(const QString& installedVersion, int installedVersionCode,
+                                             const QString& candidateVersion, int candidateVersionCode);
+
 // 本地目录布局（值类型，可复制；不依赖 QObject）。
 // 默认：dataRoot = AppLocalDataLocation，databaseFile = <dataRoot>/storage.db，
 // userPackageRoot = <dataRoot>/offline，cacheRoot = CacheLocation/storage。
@@ -200,3 +289,7 @@ struct StoragePaths {
 Q_DECLARE_METATYPE(p1::contracts::StorageErrorCode)
 Q_DECLARE_METATYPE(p1::contracts::StorageError)
 Q_DECLARE_METATYPE(p1::contracts::OfflinePackageInfo)
+Q_DECLARE_METATYPE(p1::contracts::PackageVersionRelation)
+Q_DECLARE_METATYPE(p1::contracts::PackageUpdateAction)
+Q_DECLARE_METATYPE(p1::contracts::PackageFileChangeKind)
+Q_DECLARE_METATYPE(p1::contracts::PackageUpdatePlan)

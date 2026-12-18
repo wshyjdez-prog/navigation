@@ -118,6 +118,7 @@ project.md / decision_log.md / ai_log.md 的引用与下一步：
 - 2026-11-27：[地图轨迹点与地图匹配](benchmarks/navit/NAVIT-20261127-1-track-matching-01.md)，NAVIT-20261127-1-track-matching-01：真实 FMM 在湖北数据上 6/6 成功；Navit 没有离线轨迹 HMM 匹配（不适用），实时吸附未测。
 - 2026-12-01：[第三次作业开源化](benchmarks/navit/NAVIT-20261201-1-open-source-swap-01.md)，NAVIT-20261201-1-open-source-swap-01：偏航几何 A2、状态机 B1、投影 C1、离线包 D1 与原实现结果一致（离线包安装慢 1–5%）；Navit 0.5.7 只有发行包无源码，内部计时受阻，投影定义不可比，离线包不适用。
 - 2026-12-01：[StorageAdapter](benchmarks/navit/NAVIT-20261201-2-storage-adapter-01.md)，NAVIT-20261201-2-storage-adapter-01：本机 Qt 6.11 只完成正确性/安装分发预检和量级计时；统一 Ubuntu VM、同源真实数据与 Navit 基线均缺失，对标受阻未测，不计算差值。
+- 2026-12-10：同一报告 [NAVIT-20261201-2-storage-adapter-01](benchmarks/navit/NAVIT-20261201-2-storage-adapter-01.md) 补充第 16 节：StorageAdapter 增补离线包下载/版本比对/增量更新/异步层后，**本轮无任何新测量**（宿主终端不可用、无统一 VM），状态仍为受阻（未测）；Navit 是否有等价“离线包增量更新”能力待核实，若无则按“不适用”记录依据。
 - 2026-12-02：[模拟导航 GPS 漂移点与拖动行进](benchmarks/navit/NAVIT-20261202-1-sim-gps-drift-01.md)，NAVIT-20261202-1-sim-gps-drift-01：漂移模型单点中位 326 ns、统计特性通过测试；GPS 图层绘制与拖动延迟未测；Navit 0.5.7 无源码，`vehicle_demo` 是否带扰动无法核实，受阻未测。
 - 2026-12-02：[导航语音引导（转弯识别方案 B、限速）](benchmarks/navit/NAVIT-20261202-1-voice-guidance-01.md)，NAVIT-20261202-1-voice-guidance-01：每路线引导计算武汉中位 0.16 ms、新加坡 0.47 ms，合成场景 0 误报；Navit 无源码，受阻未测。
 - 2026-12-02：[模拟导航 GPS → FMM 匹配 → 偏航重算](benchmarks/navit/NAVIT-20261202-1-sim-drive-fmm-01.md)，NAVIT-20261202-1-sim-drive-fmm-01：合成网格 3 次，首个匹配约 30 ms/点，拖离路线后 4 模拟秒发布新路线（计算 131–151 ms），4× 到达 2.2 s；样本少不报 P95；Navit 无源码，受阻未测。

@@ -41,6 +41,7 @@
 | `DEC-20261201-1-offline-package-01` | 离线包安装暂存（2 号 StorageAdapter）开源化 / 1 授权，主责 2；X07 未替代 | 已完成（Navit 不适用） | D1 libarchive、D2 OSTree | D1；D2 已清理 | `NAVIT-20261201-1-open-source-swap-01`、AI 日志 34 |
 | `DEC-20261202-1-guidance-maneuver-01` | 导航语音引导的转弯（机动点）识别 / 1（影响 4 引导、5 转向卡） | 已完成（Navit 对标受阻待补） | A 纯几何转角、B 路网拓扑+转角 | B；A、试验开关与试验程序已清理 | project.md 2026-12-02 语音引导记录；AI 日志 37；NAVIT-20261202-1-voice-guidance-01 |
 | `DEC-20261203-1-map-matching-01` | 连续地图匹配（FMM/HMM）在高密度路网的错路 / 1 授权，主责 3，影响 4（偏航判定）、5（车辆显示） | 已完成（Navit 对标受阻待补） | A 参数调整（自适应误差）+扩大候选、B A+输出稳定层 | B（清理后加稳定层 σ 下限 8 m 并复测）；试验开关与试验程序已清理 | project.md 2026-12-03 地图匹配记录；AI 日志 40； `NAVIT-20261203-1-map-matching-01`；试验数据 `docs/benchmarks/trials/DEC-20261203-1-map-matching-01/` |
+| `DEC-20261210-2-offline-update-01` | 离线包下载与增量更新 / 2（含 X07 跨组接口选择） | 本次忽略（单方案；新增源码未构建、未测试） | X07：A 传输抽象+本地/离线仓库、B Qt Network HTTP、C 仅本地镜像；增量策略：文件级清单差分、二进制 delta patch、整包替换 | X07 选 **A**（HTTP 预留 seam，`http(s)://` 明确拒绝）；增量选 **文件级清单差分 + 未变化文件本地复用 + 断点续传**；其余候选与 delta/整包未实现、未清理 | project.md 2026-12-10 记录与 X07 接口行；ai_log 对话 50；NAVIT-20261201-2-storage-adapter-01（受阻） |
 | `DEC-20261213-4-g6-integration-01` | G6 导航引擎接入（X06 第 4 次）/ 4 | 已完成（适配层交付；整组端到端/真实 GPS 待后续） | 方案 A 替换为 G6 真实 HTTP 实现、方案 B 继续本组自研状态机（第 3 次已采用） | 方案 A：`G6NavigationClient` 实现 `NavigationController`，消费 G6 HTTP 服务替换自研状态机/偏航/引导；详见 `docs/G6-联调测试报告.md` | project.md 进度表 4 号行；ai_log 对话 48；Navit：不适用（纯 HTTP 客户端适配，无算法选型） |
 
 ### DEC-20261201-1-route-progress-01：偏航距离/沿线里程改用开源几何
@@ -1198,3 +1199,56 @@ Windows Qt 6.12 Release 预检中 A 相对 B 的中位耗时低约 3.0%，P95 �
 - 验证：G6Service 9 项官方验收全过 + 新版 fusion 三场景全过 + 新版 `--verify-new-g4`（G4 DLL 多候选）全过；统一 Ubuntu VM 编译 0 错误 0 警告；跨网络带令牌端到端联调通过（状态/事件/引导/剩余距离映射正确）。偏航/确认重算/RouteUpdated 链路已由联调程序 `--diverge/--confirm` 端到端实测通过 + 模拟服务自动化测试 `p1-g6-mock-tests`（8 项全过，2026-12-18 又补齐错误处理/暂停偏航/routeCount 校验回归）。（早期"P1 客户端侧待应用装配后补测"的备注已由上述补测落实。）
 - Navit 对标：**不适用**——本次是纯 HTTP 客户端适配 + 字段映射，无自实现算法（状态/偏航/引导判定均在 G6 服务端），无等价本地计算可对标。
 - 记录：本节；project.md 进度表 4 号行；ai_log 对话 48；`docs/G6-联调测试报告.md`。
+
+### DEC-20261210-2-offline-update-01：离线包下载与增量更新（X07 接口选择 + 本次忽略）
+
+#### 1. 背景与约束
+
+- 日期 / 组员 / 状态：2026-12-10（Asia/Shanghai）/ 2 号 / **本次忽略**（单方案已写入源码，但新增源码未构建、未测试）。
+- 触发：第 4 次作业 2 号分工要求“G7 离线包下载、存储、更新”与“文件读写异步、不能阻塞 Qt UI”。此前 `project.md` 记录 X07/G7 协议未确认，模块只做本地安装/替换，不含下载、版本比对与增量更新。
+- 约束：不引入外网依赖、全部离线可用；只改 `navigation/` 内本模块代码；`navit/` 只读。
+- 两个待决事项：①X07 跨组接口方案（AGENTS 第 3 节）；②增量更新策略（属关键模块算法，AGENTS 第 7 节）。
+
+#### 2. 展示的候选（未实测，仅方案对比）
+
+| 候选 | 组成 | 取舍 |
+| --- | --- | --- |
+| X07-A 传输抽象 + 本地/离线仓库 | `PackageSourceReader` 接口 + `LocalMirrorPackageSource`（目录/`file://`）+ 增量安装 | 离线可测、无新增依赖、协议待定也能先落地（**组员选定**） |
+| X07-B 直接上 HTTP(S) 断点续传 | 同上 + Qt6::Network `QNetworkAccessManager` + Range | 更接近 G7 形态，但新增 Network 编译依赖、无法离线验证、本机无法编译 |
+| X07-C 只做本地镜像，不留接口 | 直接改调用方读目录 | 最小改动，但后续接 G7 要改调用方，不满足“可替换的下载/更新接口” |
+| 增量-1 文件级清单差分 | 对比两份 manifest 的 path/bytes/sha256，未变化文件本地复用、变化文件整传、按文件续传 | 实现简单、可离线验证、与现有包格式零冲突（**组员选定**） |
+| 增量-2 二进制 delta patch | 为变化文件生成 bsdiff/vcdiff 补丁 | 传输更省字节，但需引入或自写补丁算法与工具链，超出存储 PAL 范围，且无法离线验证 |
+| 增量-3 整包替换 | 每次全量重传后原子替换 | 最省实现成本，但完全不满足“增量更新”要求 |
+
+#### 3. 选择与确认
+
+- 组员在本次对话中明确选择（原选项文字）：X07 选“**A. 传输抽象 + 本地/离线仓库，HTTP 预留 seam（推荐）**”；流程选“**忽略：仅本次跳过方案对比规则（推荐）**”。
+- 按第 7.1 节记为 **本次忽略**：仅跳过本次“选 2–3 种组合做实测对比 + 二次确认”，未生成 B/C 与增量-2/增量-3 的实现代码，**不补造任何对比数据或实测指标**；下一个关键算法决策自动恢复该规则。
+- 忽略不豁免：跨组接口登记（已在 `project.md` X07 行记录）、正常正确性验证、Navit 对标与日志维护。本轮正确性验证**受阻未做**（见第 5 节）。
+
+#### 4. 单方案去向与新增文件清单
+
+- 正式路径（全部为新增，未删除既有文件）：
+  - `include/contracts/StorageAdapter.h`（新增 `PackageSourceReader`；`OfflineStore` 新增 `planUpdate/updateFromSource/clearDownloadCache`）
+  - `include/contracts/StorageTypes.h`（新增版本关系、更新动作、文件变化、`PackageUpdatePlan/Options`、`PackageSource::Remote`、`StorageErrorCode::VersionConflict`）
+  - `src/pal/linux/storage/PackageUpdate.{h,cpp}`、`PackageSource.{h,cpp}`、`AsyncStorageService.{h,cpp}`
+  - 修改：`StorageTypes.cpp`、`OfflinePackage.{h,cpp}`（抽出 `scanPackageRoot`）、`OfflinePackageStore.{h,cpp}`、`tools/StorageCli.cpp`、`tests/StorageTests.cpp`、`CMakeLists.txt`、`README.md`
+  - 文档：`docs/storage-adapter.md`（4.4/4.5/10.3 节）
+- 未选方案代码：无（未生成），因此没有需要清理的试验代码；`p1_storage` 依赖仍是 `Qt6::Core` + 系统 `SQLite3`。
+
+#### 5. 环境与方法 / 未测说明
+
+- 预期验证方法（已写入 `docs/storage-adapter.md` 10.2）：统一 Ubuntu 24.04 / Qt 6.4.2 / g++-13 / CMake 3.28.3 下 `cmake --build`、`ctest -R storage-adapter`、`p1-storage-cli packages available/check/update` 冒烟。
+- 实际执行：**未测**。当前宿主终端不可用（`pwsh -Command` 每次以 `0xC0000142`（STATUS_DLL_INIT_FAILED）退出，`Get-Location` 等最小命令同样失败），无法执行构建/测试；也没有统一 Ubuntu 环境。
+- 因此本轮不报告任何耗时、内存或吞吐指标；不宣称编译通过、测试通过或功能验收。Navit 对标沿用 `NAVIT-20261201-2-storage-adapter-01` 的“受阻/未测”状态，本轮未新增对比数据（Navit 是否具备等价的离线包增量更新能力待统一 VM 恢复后核实，若无则按“不适用”记录依据）。
+
+#### 6. 已知取舍与风险
+
+- 文件级增量对“大文件内部小改动”不划算（例如 49 MB `test.osmx` 只改 1 KB 也要整传 49 MB）；若 G7 后续要求字节级补丁，需新开决策记录。
+- `http(s)://` 被明确拒绝，意味着本轮不具备真正的网络下载；这是组员按“禁止外网依赖”约束做出的选择，不是能力遗漏。
+- 断点续传依赖 `<cacheRoot>/downloads/<id>/`；缓存不做自动淘汰，仅提供 `clearDownloadCache()`，长期使用需应用层或后续加配额策略。
+- 契约在 `include/contracts/` 新增了方法与枚举（1 号维护该目录），需 1 号评审；目前没有其他模块消费这些新接口，风险集中在评审而非兼容性。
+
+#### 7. 关联
+
+- `project.md` 2026-12-10 记录与 X07 接口行；`ai_log.md` 对话 50；Navit：`NAVIT-20261201-2-storage-adapter-01`（受阻/未测）。

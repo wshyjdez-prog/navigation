@@ -140,3 +140,11 @@ p1-storage-cli --data-dir /tmp/p1-storage-bench bench --iterations 50
 - `decision_log.md`：不涉及关键算法抉择；X07 保持待确认。
 - `ai_log.md`：对话 27。
 - 下一步：统一 Ubuntu 复验 → 接入 1 号用户页面/3 号算法/5 号地图读取 → 与 G7 确认协议后补下载/更新；在此之前不把本模块标为“已完成”。
+
+## 16. 2026-12-10 增补（离线包下载 / 版本比对 / 增量更新 / 异步层）的对标状态
+
+- 本轮新增能力：`PackageSourceReader` + `LocalMirrorPackageSource`（本地/离线仓库）、`OfflineStore::planUpdate()`（版本比对）、`OfflineStore::updateFromSource()`（文件级增量、断点续传、未变化文件本地复用）、`AsyncStorageService`（后台线程 + 排队信号）。见 `DEC-20261210-2-offline-update-01`。
+- **本轮没有任何新的本组或 Navit 测量数据**：宿主终端不可用（`pwsh -Command` 每次以 `0xC0000142` 退出），未构建、未运行 `bench`、未在统一 Ubuntu 虚拟机执行；因此本报告第 8/9/10 节的数值仍只代表 2026-12-01 轮次的既有代码，**不覆盖新增文件**。
+- Navit 侧对应能力待核实：Navit 是否具备“离线包增量更新/断点续传”等价能力尚未在本组可访问的 Navit 版本上核查。若确认无对应能力，本轮子项应按“不适用”记录并附核查依据与版本，而不是记为 Navit 耗时为零或本组领先。
+- 恢复后可测的等价任务（待统一 VM 建立基线后执行）：`planUpdate`（只读比对耗时）、`updateFromSource` 的“仅 1 个文件变化”与“全部文件变化”两种增量场景（传输字节、耗时中位数/P95、峰值 RSS），与 Navit 地图数据重新加载/替换场景按同口径分开记录。
+- 模块整体对标状态：**仍为受阻（未测）**，本报告不因本轮实现推进而升级。

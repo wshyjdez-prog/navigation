@@ -415,6 +415,46 @@ bool OfflinePackage::parseManifest(const QByteArray& json, OfflinePackageInfo* i
     return validateInfo(info, error);
 }
 
+QVector<OfflinePackageInfo> OfflinePackage::scanPackageRoot(const QString& root, PackageSource source,
+                                                           QStringList* problems) {
+    QVector<OfflinePackageInfo> result;
+    if (root.isEmpty()) return result;
+    const QDir directory(root);
+    if (!directory.exists()) return result;
+    const QFileInfoList entries =
+        directory.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QFileInfo& entry : entries) {
+        // 隐藏目录包含安装/删除暂存与旧版本备份，绝不能当成包。
+        if (entry.fileName().startsWith(QLatin1Char('.'))) continue;
+        if (entry.isSymLink()) {
+            if (problems) {
+                problems->append(
+                    QStringLiteral("%1: 符号链接目录不作为离线包").arg(entry.absoluteFilePath()));
+            }
+            continue;
+        }
+        OfflinePackageInfo info;
+        StorageError readError;
+        if (!readManifest(entry.absoluteFilePath(), &info, &readError)) {
+            if (problems) {
+                problems->append(
+                    QStringLiteral("%1: %2").arg(entry.absoluteFilePath(), readError.message));
+            }
+            continue;
+        }
+        if (entry.fileName() != info.id) {
+            if (problems) {
+                problems->append(QStringLiteral("%1: 目录名与包 ID '%2' 不一致")
+                                     .arg(entry.absoluteFilePath(), info.id));
+            }
+            continue;
+        }
+        info.source = source;
+        result.append(info);
+    }
+    return result;
+}
+
 bool OfflinePackage::readManifest(const QString& packageDirectory, OfflinePackageInfo* info,
                                   StorageError* error) {
     if (!info) {

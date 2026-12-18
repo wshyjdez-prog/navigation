@@ -1,0 +1,9 @@
+{
+  "schema": "p1-demo-pois/1",
+  "note": "Synthetic demonstration data. Not real places.",
+  "pois": [
+    {"id": 101, "name": "示例起点", "category": "landmark", "lat": 30.5400, "lon": 114.3000},
+    {"id": 102, "name": "示例终点", "category": "landmark", "lat": 30.5500, "lon": 114.3100},
+    {"id": 103, "name": "示例服务区", "category": "service", "lat": 30.5450, "lon": 114.3050}
+  ]
+}

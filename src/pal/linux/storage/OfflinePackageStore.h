@@ -37,8 +37,23 @@ public:
                        const p1::contracts::StorageCallbacks& callbacks,
                        p1::contracts::StorageError* error = nullptr) const override;
 
+    // --- 版本比对与增量更新（G7 离线包下载/存储/更新） ---
+    bool planUpdate(const p1::contracts::PackageSourceReader& source, const QString& packageId,
+                    const p1::contracts::PackageUpdateOptions& options,
+                    p1::contracts::PackageUpdatePlan* plan,
+                    p1::contracts::StorageError* error = nullptr) const override;
+    bool updateFromSource(const p1::contracts::PackageSourceReader& source, const QString& packageId,
+                          const p1::contracts::PackageUpdateOptions& options,
+                          const p1::contracts::StorageCallbacks& callbacks,
+                          p1::contracts::PackageUpdatePlan* plan = nullptr,
+                          p1::contracts::StorageError* error = nullptr) override;
+    bool clearDownloadCache(const QString& packageId,
+                            p1::contracts::StorageError* error = nullptr) override;
+
     const p1::contracts::StoragePaths& paths() const { return paths_; }
     QString installedPackageDirectory(const QString& packageId) const;
+    // 部分下载文件的缓存目录（<cacheRoot>/downloads/<id>）。
+    QString downloadCacheDirectory(const QString& packageId) const;
 
 private:
     bool findPackage(const QString& packageId, p1::contracts::OfflinePackageInfo* info,

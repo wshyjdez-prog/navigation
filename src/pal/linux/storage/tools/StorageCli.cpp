@@ -11,6 +11,7 @@
 
 #include "LinuxStorageAdapter.h"
 #include "OfflinePackage.h"
+#include "PackageSource.h"
 #include "SqliteDatabase.h"
 
 #include "contracts/StorageAdapter.h"
@@ -74,14 +75,18 @@ void usage() {
         << "  packages install <dir> [--replace]     安装含 manifest.json 的包目录\n"
         << "  packages remove <id>                   删除用户安装包（bundled 只读）\n"
         << "  packages verify <id>                   逐文件校验长度与 SHA-256\n"
+        << "  packages available <dir|file://URL>    列出本地离线仓库中的候选包\n"
+        << "  packages check <dir|file://URL> <id>   版本比对与增量更新计划（不下载）\n"
+        << "  packages update <dir|file://URL> <id> [--allow-downgrade]\n"
+        << "                                         下载并增量更新（未变化文件本地复用）\n"
         << "  packages create --source PATH --output DIR --id ID --version V --format F\n"
         << "                  [--name NAME] [--version-code N] [--description S]\n"
         << "                  [--license S] [--attribution S]\n"
         << "                  [--bounds minLat,minLon,maxLat,maxLon] [--replace]\n"
         << "  prefs list [--scope S] | get <scope> <key> | set <scope> <key> <value> | remove <scope> <key>\n"
-        << "  favorites list | add <name> <lat> <lon> [--address S] [--note S] | remove <id>\n"
+        << "  favorites list | add <name> <lat> <lon> [--address S] [--note S] | show <id> | remove <id>\n"
         << "  history list [--limit N] | add <kind> <label> [--lat X --lon Y] [--payload S]\n"
-        << "          | trim <keep> | clear\n"
+        << "          | remove <id> | trim <keep> | clear\n"
         << "  bench [--iterations N]                 本地 SQLite/文件读写基准（非验收数值）\n";
 }
 
@@ -135,6 +140,37 @@ QStringList positional(const QStringList& args, const QStringList& knownFlags) {
         result.append(args.at(i));
     }
     return result;
+}
+
+void printPlan(QTextStream& out, const contracts::PackageUpdatePlan& plan) {
+    out << "action:      " << contracts::toString(plan.action) << "\n"
+        << "installed:   "
+        << (plan.installed ? plan.installedVersion : QStringLiteral("(未安装)")) << "\n"
+        << "available:   " << plan.availableVersion << " (" << plan.availableVersionCode << ")\n"
+        << "changes:     " << plan.addedCount << " added, " << plan.modifiedCount << " modified, "
+        << plan.removedCount << " removed, " << plan.unchangedCount << " unchanged\n"
+        << "transfer:    " << plan.transferBytes() << " bytes (reuse " << plan.unchangedBytes
+        << ")\n"
+        << "summary:     " << plan.summary() << "\n";
+    for (const contracts::PackageFileChange& change : plan.changes) {
+        out << "  " << contracts::toString(change.kind) << '\t' << change.path << '\t'
+            << change.bytes << "\n";
+    }
+}
+
+// 兼容 `packages check <dir> <id>` 与 `packages check --repo <dir> <id>` 两种写法。
+bool resolveRepoAndId(const QStringList& args, QString* location, QString* packageId) {
+    const QString repoFlag = flagValue(args, QStringLiteral("--repo"));
+    const QStringList rest = positional(args, {QStringLiteral("--repo")});
+    if (!repoFlag.isEmpty()) {
+        *location = repoFlag;
+        *packageId = rest.isEmpty() ? QString() : rest.first();
+        return !packageId->isEmpty();
+    }
+    if (rest.size() != 2) return false;
+    *location = rest.at(0);
+    *packageId = rest.at(1);
+    return true;
 }
 
 int commandInfo(p1::storage::LinuxStorageAdapter& adapter) {
@@ -290,6 +326,69 @@ int commandPackages(p1::storage::LinuxStorageAdapter& adapter, QStringList args)
         for (const QString& problem : problems) out << "问题: " << problem << "\n";
         out << (ok ? "校验通过" : "校验失败") << "\n";
         return ok ? 0 : 1;
+    }
+    if (sub == QLatin1String("available")) {
+        const QString repoFlag = flagValue(args, QStringLiteral("--repo"));
+        const QStringList rest = positional(args, {QStringLiteral("--repo")});
+        const QString location =
+            repoFlag.isEmpty() ? (rest.isEmpty() ? QString() : rest.first()) : repoFlag;
+        if (location.isEmpty()) {
+            Error() << "用法: packages available <dir|file://URL> [--repo DIR]\n";
+            return 2;
+        }
+        StorageError sourceError;
+        const auto source = p1::storage::LocalMirrorPackageSource::fromLocation(location, &sourceError);
+        if (!source) return reportError(sourceError);
+        out << "source: " << source->describe() << "\n";
+        QStringList problems;
+        const auto packages = source->listPackages(&problems, &error);
+        if (!error.isOk()) return reportError(error);
+        out << "id\tversion\tcode\tformat\tfiles\tbytes\n";
+        for (const auto& package : packages) {
+            out << package.id << '\t' << package.version << '\t' << package.versionCode << '\t'
+                << package.format << '\t' << package.files.size() << '\t' << package.totalBytes
+                << "\n";
+        }
+        for (const QString& problem : problems) Error() << "警告: " << problem << "\n";
+        return 0;
+    }
+    if (sub == QLatin1String("check") || sub == QLatin1String("update")) {
+        QString location;
+        QString packageId;
+        if (!resolveRepoAndId(args, &location, &packageId)) {
+            Error() << "用法: packages " << sub << " <dir|file://URL> <id> [--allow-downgrade]\n";
+            return 2;
+        }
+        StorageError sourceError;
+        const auto source = p1::storage::LocalMirrorPackageSource::fromLocation(location, &sourceError);
+        if (!source) return reportError(sourceError);
+        contracts::PackageUpdateOptions options;
+        options.allowDowngrade = hasFlag(args, QStringLiteral("--allow-downgrade"));
+        out << "source: " << source->describe() << "\n";
+        contracts::PackageUpdatePlan plan;
+        if (sub == QLatin1String("check")) {
+            if (!adapter.offline().planUpdate(*source, packageId, options, &plan, &error)) {
+                return reportError(error);
+            }
+            printPlan(out, plan);
+            return 0;
+        }
+        contracts::StorageCallbacks callbacks;
+        int lastPercent = -10;
+        callbacks.progress = [&](int percent, const QString& stage) {
+            if (percent - lastPercent >= 10 || percent == 100) {
+                lastPercent = percent;
+                Error() << percent << "% " << stage << "\n";
+            }
+        };
+        callbacks.log = [](const QString& message) { Error() << message << "\n"; };
+        if (!adapter.offline().updateFromSource(*source, packageId, options, callbacks, &plan,
+                                                &error)) {
+            return reportError(error);
+        }
+        printPlan(out, plan);
+        out << "更新完成\n";
+        return 0;
     }
     if (sub == QLatin1String("create")) {
         contracts::PackageBuildSpec spec;
@@ -448,6 +547,29 @@ int commandFavorites(p1::storage::LinuxStorageAdapter& adapter, QStringList args
         out << id << "\n";
         return 0;
     }
+    if (sub == QLatin1String("show")) {
+        const QStringList rest = positional(args, {});
+        if (rest.size() != 1) {
+            Error() << "用法: favorites show <id>\n";
+            return 2;
+        }
+        bool ok = false;
+        const qint64 id = rest.first().toLongLong(&ok);
+        if (!ok) {
+            Error() << "id 不是整数\n";
+            return 2;
+        }
+        contracts::FavoritePlace place;
+        if (!adapter.user().favorite(id, &place, &error)) return reportError(error);
+        out << "id:      " << place.id << "\n"
+            << "name:    " << place.name << "\n"
+            << "address: " << place.address << "\n"
+            << "lat/lon: " << place.lat << "," << place.lon << "\n"
+            << "note:    " << place.note << "\n"
+            << "created: " << place.createdAtMs << "\n"
+            << "updated: " << place.updatedAtMs << "\n";
+        return 0;
+    }
     if (sub == QLatin1String("remove")) {
         const QStringList rest = positional(args, {});
         if (rest.size() != 1) {
@@ -515,6 +637,22 @@ int commandHistory(p1::storage::LinuxStorageAdapter& adapter, QStringList args) 
         const qint64 id = adapter.user().addHistory(entry, &error);
         if (id <= 0) return reportError(error);
         out << id << "\n";
+        return 0;
+    }
+    if (sub == QLatin1String("remove")) {
+        const QStringList rest = positional(args, {});
+        if (rest.size() != 1) {
+            Error() << "用法: history remove <id>\n";
+            return 2;
+        }
+        bool ok = false;
+        const qint64 id = rest.first().toLongLong(&ok);
+        if (!ok) {
+            Error() << "id 不是整数\n";
+            return 2;
+        }
+        if (!adapter.user().removeHistory(id, &error)) return reportError(error);
+        out << "已删除\n";
         return 0;
     }
     if (sub == QLatin1String("trim")) {

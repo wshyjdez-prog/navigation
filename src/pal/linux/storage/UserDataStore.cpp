@@ -335,6 +335,44 @@ QVector<contracts::FavoritePlace> UserDataStore::favorites(contracts::StorageErr
     return result;
 }
 
+bool UserDataStore::favorite(qint64 id, contracts::FavoritePlace* place,
+                             contracts::StorageError* error) const {
+    if (error) error->clear();
+    if (!place) {
+        return fail(error, contracts::StorageErrorCode::InvalidArgument,
+                    QStringLiteral("输出参数为空"));
+    }
+    if (id <= 0) {
+        return fail(error, contracts::StorageErrorCode::InvalidArgument,
+                    QStringLiteral("收藏 ID 必须大于 0"));
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    SqliteStatement statement(
+        database_,
+        "SELECT id, name, address, lat, lon, note, created_at, updated_at"
+        " FROM favorites WHERE id = ?",
+        error);
+    if (!statement.isValid()) return false;
+    if (!statement.bindInt64(1, id, error)) return false;
+    bool row = false;
+    if (!statement.step(&row, error)) return false;
+    if (!row) {
+        return fail(error, contracts::StorageErrorCode::NotFound, QStringLiteral("收藏不存在"),
+                    QString::number(id));
+    }
+    contracts::FavoritePlace found;
+    found.id = statement.columnInt64(0);
+    found.name = statement.columnText(1);
+    found.address = statement.columnText(2);
+    found.lat = statement.columnDouble(3);
+    found.lon = statement.columnDouble(4);
+    found.note = statement.columnText(5);
+    found.createdAtMs = statement.columnInt64(6);
+    found.updatedAtMs = statement.columnInt64(7);
+    *place = found;
+    return true;
+}
+
 qint64 UserDataStore::addHistory(const contracts::HistoryEntry& entry,
                                  contracts::StorageError* error) {
     if (error) error->clear();
@@ -435,6 +473,24 @@ bool UserDataStore::clearHistory(contracts::StorageError* error) {
     if (error) error->clear();
     std::lock_guard<std::mutex> lock(mutex_);
     return database_.exec(QStringLiteral("DELETE FROM history"), error);
+}
+
+bool UserDataStore::removeHistory(qint64 id, contracts::StorageError* error) {
+    if (error) error->clear();
+    if (id <= 0) {
+        return fail(error, contracts::StorageErrorCode::InvalidArgument,
+                    QStringLiteral("历史记录 ID 必须大于 0"));
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    SqliteStatement statement(database_, "DELETE FROM history WHERE id = ?", error);
+    if (!statement.isValid()) return false;
+    if (!statement.bindInt64(1, id, error)) return false;
+    if (!stepDone(statement, error)) return false;
+    if (database_.changes() == 0) {
+        return fail(error, contracts::StorageErrorCode::NotFound, QStringLiteral("历史记录不存在"),
+                    QString::number(id));
+    }
+    return true;
 }
 
 } // namespace p1::storage

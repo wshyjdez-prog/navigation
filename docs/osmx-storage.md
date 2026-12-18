@@ -2,7 +2,7 @@
 
 本文规定 OSMX 统一数据在本机的落盘方式，供 2 号（导入/存储）、3 号（算法）、5 号（渲染）和 1 号（装配/分发）共同遵守。解析格式见 [OSMX 文件格式](osmx-format.md)，查询接口见 [OSMX 数据接口契约](osmx-api.md)。
 
-状态：2026-11-02 随 `OsmxParser`/`OsmxCache` 实现。当前**不是**完整 StorageAdapter 或 G7/X07 离线包协议；X07 的外部方案仍未确认（见 `project.md` 第 5 节）。
+状态：2026-11-02 随 `OsmxParser`/`OsmxCache` 实现。2026-12-01 起存储 PAL 已由 [StorageAdapter](storage-adapter.md) 提供（SQLite 用户数据 + 离线包安装/读取/校验），但本文件的 OSMX 缓存目录约定**尚未迁移**到该适配器，`imports/` 布局保持不变；G7/X07 下载/增量更新协议仍未确认（见 `project.md` 第 5 节）。
 
 ## 1. 目录布局
 

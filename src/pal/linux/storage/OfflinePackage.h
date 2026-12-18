@@ -9,6 +9,7 @@
 
 #include <QByteArray>
 #include <QString>
+#include <QVector>
 
 namespace p1::storage {
 
@@ -30,6 +31,12 @@ public:
 
     static bool isSafePackageId(const QString& id, QString* reason = nullptr);
     static int versionCodeFromString(const QString& version);
+
+    // 扫描 root 下的一级子目录：跳过隐藏目录与符号链接，解析 manifest.json，
+    // 要求目录名与包 ID 一致；损坏条目写入 problems 并跳过，返回按目录名升序。
+    // 已安装目录与 bundled/镜像目录共用这一套规则，保证列包语义一致。
+    static QVector<OfflinePackageInfo> scanPackageRoot(const QString& root, PackageSource source,
+                                                        QStringList* problems = nullptr);
 
     // 严格校验 schema/id/version/format/路径/长度/哈希/边界；未知字段忽略。
     static bool parseManifest(const QByteArray& json, OfflinePackageInfo* info, StorageError* error);

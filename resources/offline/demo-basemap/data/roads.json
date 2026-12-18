@@ -1,0 +1,18 @@
+{
+  "schema": "p1-demo-roads/1",
+  "note": "Synthetic demonstration data generated for the P1 Linux project. Not real map data.",
+  "roads": [
+    {
+      "id": 1,
+      "name": "示例大道",
+      "roadClass": "primary",
+      "points": [[114.3000, 30.5400], [114.3050, 30.5450], [114.3100, 30.5500]]
+    },
+    {
+      "id": 2,
+      "name": "演示环路",
+      "roadClass": "residential",
+      "points": [[114.3000, 30.5400], [114.2980, 30.5440], [114.3000, 30.5480], [114.3040, 30.5460]]
+    }
+  ]
+}

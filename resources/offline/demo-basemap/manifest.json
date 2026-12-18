@@ -1,0 +1,35 @@
+{
+    "attribution": "P1 Linux 组（合成数据）",
+    "createdAt": "2026-12-01T08:18:07.258Z",
+    "description": "P1 合成演示数据，随应用分发的最小离线包",
+    "files": [
+        {
+            "bytes": 516,
+            "mediaType": "text/plain",
+            "path": "NOTICE.txt",
+            "role": "metadata",
+            "sha256": "4936b2f619dccfb946428cf8bbad2f51e05ac1fd7d8b8031cda83d794f1f7b75"
+        },
+        {
+            "bytes": 405,
+            "mediaType": "application/json",
+            "path": "data/pois.json",
+            "role": "data",
+            "sha256": "d54909aa19f452c8d318b14ff96a6b8304520b8aabc8467d95db4f47a4537f61"
+        },
+        {
+            "bytes": 509,
+            "mediaType": "application/json",
+            "path": "data/roads.json",
+            "role": "data",
+            "sha256": "d993d5f3f29a90d532d942914a09805de3d3011be156210170d2489e03105cae"
+        }
+    ],
+    "format": "p1-json",
+    "id": "demo-basemap",
+    "license": "CC0-1.0",
+    "name": "示例离线底图",
+    "schema": "p1-offline-package/1",
+    "version": "1.0.0",
+    "versionCode": 10000
+}

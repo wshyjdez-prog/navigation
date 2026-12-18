@@ -1,11 +1,11 @@
 # StorageAdapter 存储适配层（2 号）
 
-状态：**本机开发环境预检通过，统一 Ubuntu 24.04 / Qt 6.4.2 复验未执行**（2026-12-01，Asia/Shanghai）。
+状态：**本机开发环境预检通过（2026-12-01 轮次）；2026-12-10 轮次新增 G7 离线包下载/版本比对/增量更新与异步任务层，本机与统一 Ubuntu 构建均未执行（宿主终端不可用）**。
 负责人：2 号（数据导入、StorageAdapter、SQLite/本地文件、离线包、用户本地数据）。
 代码入口：`src/pal/linux/storage/`，公共契约 `include/contracts/StorageAdapter.h`、`include/contracts/StorageTypes.h`。
 CMake 目标：`p1_storage`（STATIC）、`p1-storage-cli`、`p1-storage-tests`（CTest 名 `storage-adapter`）。
 
-本文只描述 StorageAdapter。语音、定位、导航状态机、偏航重算、模拟导航、地图渲染与页面均不在本模块范围内；G7/X07 的“下载/增量更新”协议仍未确认（见 `project.md` 第 5 节），本模块只实现随应用分发和本地安装/替换/校验，不声称完成 G7 协议。
+本文只描述 StorageAdapter。语音、定位、导航状态机、偏航重算、模拟导航、地图渲染与页面均不在本模块范围内。G7/X07 的具体下载协议仍未确认，本模块提供的是**协议无关的传输缝**（`PackageSourceReader`）+ 本地/离线仓库实现；G7 协议接入时新增一个实现即可，调用方与契约不变（见第 4 节）。
 
 ## 1. 能力与边界
 
@@ -22,15 +22,19 @@ CMake 目标：`p1_storage`（STATIC）、`p1-storage-cli`、`p1-storage-tests`�
 | 列离线包、读清单 | `OfflineStore::listPackages()/packageInfo()` |
 | 读资源（内存或本地路径） | `OfflineStore::readResource()/resourcePath()` |
 | 建包、安装、替换、删除、校验 | `OfflineStore::createPackage()`、`OfflinePackage::build()`、`installPackage()/removePackage()/verifyPackage()` |
-| 偏好/收藏/历史 CRUD | `UserStore::setPreference()/preference()/preferences()/removePreference()`、`addFavorite()/updateFavorite()/removeFavorite()/favorites()`、`addHistory()/history()/trimHistory()/clearHistory()` |
-| 诊断/建包/基准命令行 | `p1-storage-cli` |
+| **版本比对与更新检查**（不下载） | `OfflineStore::planUpdate()`、`relatePackageVersions()`、`PackageUpdatePlan::summary()` |
+| **G7 离线包下载/存储/增量更新** | `OfflineStore::updateFromSource()`、`OfflineStore::clearDownloadCache()`、`PackageSourceReader`、`LocalMirrorPackageSource` |
+| **文件读写异步（不阻塞 Qt UI）** | `AsyncStorageService`（`src/pal/linux/storage/AsyncStorageService.h`） |
+| 偏好/收藏/历史 CRUD | `UserStore::setPreference()/preference()/preferences()/removePreference()`、`addFavorite()/updateFavorite()/removeFavorite()/favorites()/favorite()`、`addHistory()/history()/trimHistory()/clearHistory()/removeHistory()` |
+| 诊断/建包/更新/基准命令行 | `p1-storage-cli` |
 
 明确不做：
 
 - 不解析 OSM/OSMX 数据；消费者拿到 `resourcePath()` 后交给现有 `OsmxParser` 或标准 OSM 导入缓存读取。
-- 不做 G7 的在线下载、断点续传、增量补丁和回滚协议；`manifest.json` 的 `version`/`versionCode`/`sha256` 已为后续协议保留字段。
-- 不做瓦片缓存淘汰、加密、压缩或坐标转换。
-- 不提供 UI；页面由 1 号在用户页中调用本契约。
+- 不实现 G7 的 HTTP/HTTPS 传输本身：本轮按约束“不引入外网依赖、全部离线可用”只交付本地/离线仓库实现（目录与 `file://`）；`PackageSourceReader` 是留给 G7 协议的接入点，传入 `http(s)://` 会被明确拒绝（`InvalidArgument`），不会隐式联网。
+- 不做二进制 delta patch、压缩或加密；增量更新是**文件级**的（未变化文件本地复用，变化文件整文件传输，可断点续传）。
+- 不做瓦片缓存淘汰、坐标转换、多进程安装锁。
+- 不提供 UI；页面由 1 号在用户页中调用本契约或 `AsyncStorageService`。
 
 ## 2. 目录布局
 
@@ -48,7 +52,12 @@ CMake 目标：`p1_storage`（STATIC）、`p1-storage-cli`、`p1-storage-tests`�
 
 <prefix>/share/p1-navigation/offline/      # 随应用安装的只读 bundled 包
 └── <packageId>/manifest.json + files
+
+<CacheLocation>/storage/downloads/         # 未完成的下载（可续传，仅变化文件）
+└── <packageId>/<包内相对路径>              # 校验通过后移动到安装暂存目录并删除
 ```
+
+`downloads/` 只保存“传输未完成”的文件；更新成功后整个 `<packageId>` 子目录会被删除，可用 `clearDownloadCache()` 主动清理。
 
 搜索顺序（`StoragePaths::resolve`）：
 
@@ -152,8 +161,76 @@ adapter->offline().installPackage(packageDir, options, callbacks, &error);
 - `verifyPackage(id)` 逐文件核对存在性、符号链接、长度和 SHA-256，返回问题列表；不会修改包。
 - 多进程同时安装同一 ID 没有跨进程锁；建议由 1 号在应用层保证同一时刻只有一个安装任务。
 
-## 5. 用户本地数据（SQLite）
+### 4.4 G7 离线包下载、版本比对与增量更新
 
+传输缝与本地仓库：
+
+```cpp
+#include "pal/linux/storage/PackageSource.h"
+
+// 本地离线仓库（目录）或 file:// URL；http(s) 会被拒绝（协议未确认、禁止隐式联网）。
+auto source = p1::storage::LocalMirrorPackageSource::fromLocation("/srv/p1-offline", &error);
+
+// 只检查不下载：拿到增量计划与可直接显示的摘要。
+p1::contracts::PackageUpdatePlan plan;
+adapter->offline().planUpdate(*source, "hubei-osmx", {}, &plan, &error);
+qInfo() << plan.summary();   // “更新 hubei-osmx 1.0.0 → 1.1.0：新增 1、修改 2、删除 0，传输 12.4 MiB，复用 48.0 MiB”
+
+// 下载并增量更新：只传输变化文件，未变化文件从本地已安装包复用。
+adapter->offline().updateFromSource(*source, "hubei-osmx", {}, callbacks, &plan, &error);
+```
+
+版本比对规则（`relatePackageVersions()`）：
+
+1. 两侧 `versionCode` 均 >0 且不等时，直接以它定序（发布方显式声明的单调序号最可信）；
+2. 否则按点分字段的数字前缀逐段比较（`1.10` 比 `1.2` 新，缺段按 0）；
+3. 候选版本为空/含非法字符、或两侧都没有可用版本信息时返回 `Invalid`。
+
+更新动作（`PackageUpdateAction`）：
+
+| 动作 | 条件 | `updateFromSource()` 行为 |
+| --- | --- | --- |
+| `Install` | 本地未安装 | 传输全部文件并安装 |
+| `Update` | 候选版本更新 | 只传输新增/修改文件 |
+| `Reinstall` | 版本相同但清单内容不同 | 按增量方式修复 |
+| `Downgrade` | 候选更旧且 `allowDowngrade=true` | 增量回退到旧包 |
+| `UpToDate` | 版本与内容都一致 | 直接返回 true，无 IO |
+| `Blocked` | 候选更旧但未允许降级 | 返回 `VersionConflict` |
+
+流程（`OfflinePackageStore::updateFromSource()`）：
+
+1. 读取来源清单，生成 `PackageUpdatePlan`（`changes` 只列非 Unchanged 条目，按 path 升序）；
+2. 逐文件处理：本地同路径同长度同 SHA-256 → 从已安装包复制复用；否则从来源接收；
+3. 接收时先复用 `downloads/<id>/` 中已有的前缀（同时续算哈希），再从偏移续传，边传边算 SHA-256；
+4. 长度/哈希不符即失败：长度溢出或哈希不符会丢弃部分文件，长度不足则保留供下次续传；
+5. 写规范化清单 → 可选二次校验 → 暂存目录原子发布（覆盖时先备份旧目录，失败回滚）；
+6. 成功后删除该包的 `downloads/` 缓存；取消/失败保留旧版本，暂存目录被清理。
+
+取消是协作式的：`StorageCallbacks::cancelled` 在每个数据块之间被检查，因此 `AsyncStorageService::cancel()` 能在几十毫秒内停止传输。
+
+### 4.5 异步调用（不阻塞 Qt UI）
+
+大包安装/更新/校验是阻塞 IO，契约要求调用方不要放在 GUI 线程。本模块提供现成的门面：
+
+```cpp
+#include "pal/linux/storage/AsyncStorageService.h"
+
+p1::storage::AsyncStorageService service(adapter.get());   // adapter 必须比 service 活得久
+QObject::connect(&service, &p1::storage::AsyncStorageService::taskProgress,
+                 page, [](qint64 id, int percent, const QString& stage) { /* 进度条 */ });
+QObject::connect(&service, &p1::storage::AsyncStorageService::taskFinished,
+                 page, [](qint64 id, bool ok, const p1::contracts::StorageError& error) { /* 结果 */ });
+
+const qint64 taskId = service.updateFromSource(source.get(), "hubei-osmx");
+service.cancel(taskId);   // 协作式取消，下一次数据块检查点生效
+```
+
+- 任务在内部单线程 FIFO 队列（`StorageTaskQueue`）中串行执行；信号从工作线程发出，跨线程自动排队投递到 `service` 所在线程（通常是 GUI 线程）。
+- 只对“大文件/长耗时”操作提供异步版本；偏好/收藏/历史的单次读写是微秒级，直接同步调用即可。
+- `updateFromSource()` 传入的 `PackageSourceReader` 必须在任务结束前保持存活（调用方通常持有 `shared_ptr`）。
+- 析构会丢弃未开始的任务并等待正在执行的任务结束，之后不再发信号；`adapter` 不能比 `service` 先销毁。
+
+## 5. 用户本地数据（SQLite）
 `storage.db` 由 `PRAGMA user_version` 管理 schema，当前版本 1：
 
 | 表 | 字段 | 说明 |
@@ -166,7 +243,8 @@ adapter->offline().installPackage(packageDir, options, callbacks, &error);
 - 坐标必须是有限 WGS84 值；名称/类别非空，文本有字节上限；SQL 全部预编译绑定。
 - 所有公开方法内部用 `std::mutex` 串行化，可被多线程调用；写操作自动事务，失败回滚。
 - schema 高于本程序支持版本时返回 `UnsupportedVersion`，不降级写入。
-- `trimHistory(keep)` 只保留最近 `keep` 条；`keep<=0` 等价清空。
+- `trimHistory(keep)` 只保留最近 `keep` 条；`keep<=0` 等价清空；`removeHistory(id)` 删除单条（用户逐条清理）。
+- `favorite(id, &place)` 返回单条收藏详情，`favorites()` 返回全部并按更新时间倒序；不存在均返回 `NotFound`。
 
 ## 6. 建包与随应用分发
 
@@ -189,6 +267,20 @@ p1-storage-cli packages create \
 ```
 
 `packages create` 同样使用暂存目录 + 原子发布；`--replace` 覆盖已有输出。源文件哈希在复制单遍计算，清单最后写入。
+
+本地离线仓库的检查与更新（G7 传输缝的离线形态）：
+
+```bash
+# 列出仓库中可用的候选包（目录或 file:// URL）
+p1-storage-cli packages available /srv/p1-offline
+
+# 只看计划：动作、版本、变化文件数、需要传输/可复用的字节数
+p1-storage-cli packages check /srv/p1-offline hubei-osmx
+
+# 增量更新：只传输变化文件，未变化文件从已安装包复用，进度写 stderr
+p1-storage-cli packages update /srv/p1-offline hubei-osmx
+p1-storage-cli packages update /srv/p1-offline hubei-osmx --allow-downgrade
+```
 
 库内调用（用户页面/下载器准备包时使用）：
 
@@ -229,16 +321,17 @@ add_subdirectory(src/pal/linux/storage)
 - `p1-storage-cli`：安装到 `bin`；
 - `p1-storage-tests`：仅在 `BUILD_TESTING` 下构建，CTest 名 `storage-adapter`。
 
-依赖沿用项目已有的 `find_package(SQLite3 REQUIRED GLOBAL)` 与 `SQLite::SQLite3`，不新增 Qt SQL 模块或数据库插件依赖。2026-12-01 起安装暂存新增 libarchive（Ubuntu `libarchive-dev`，noble 3.7.2，BSD-2，经 pkg-config 导入 `PkgConfig::LIBARCHIVE`）；统一虚拟机需执行 `sudo apt install -y libarchive-dev`。Qt 侧只用 `Qt6::Core`，目标版本 6.4.2 的 API 均在 Qt 6.0 可用；未使用 Qt 6.5+ 接口。
+依赖沿用项目已有的 `find_package(SQLite3 REQUIRED GLOBAL)` 与 `SQLite::SQLite3`，不新增 Qt SQL 模块或数据库插件依赖。2026-12-01 起安装暂存新增 libarchive（Ubuntu `libarchive-dev`，noble 3.7.2，BSD-2，经 pkg-config 导入 `PkgConfig::LIBARCHIVE`）；统一虚拟机需执行 `sudo apt install -y libarchive-dev`。Qt 侧只用 `Qt6::Core`，目标版本 6.4.2 的 API 均在 Qt 6.0 可用；未使用 Qt 6.5+ 接口。2026-12-10 新增的下载/更新/异步层同样只用 `Qt6::Core`（`QIODevice`、`QThread`、`QCryptographicHash`），**没有引入 Qt Network、没有第三方库、没有网络访问**。
 
-消费方（1 号应用装配、3/5 号数据读取）在目标上执行 `target_link_libraries(<目标> PRIVATE p1_storage)` 后即可包含 `contracts/StorageAdapter.h` 与 `pal/linux/storage/LinuxStorageAdapter.h`。本模块不修改 `MainWindow`/页面/算法/渲染装配，避免越界。
+消费方（1 号应用装配、3/5 号数据读取）在目标上执行 `target_link_libraries(<目标> PRIVATE p1_storage)` 后即可包含 `contracts/StorageAdapter.h` 与 `pal/linux/storage/LinuxStorageAdapter.h`（异步接入再加 `pal/linux/storage/AsyncStorageService.h`）。`AsyncStorageService` 带 `Q_OBJECT`，消费方无需额外 moc 设置（AUTOMOC 已在根工程开启）。本模块不修改 `MainWindow`/页面/算法/渲染装配，避免越界。
 
 ## 8. 线程、所有权与错误
 
 - `LinuxStorageAdapter` 由创建者（应用装配层）独占持有；`open()` 成功后使用，`close()` 后包/用户接口仍可调用，但会返回 `NotOpen` 或空结果。不要在读取期间 `close()`/删除包。
 - SQLite 访问在 `UserDataStore` 内串行化；`open()`/`close()` 由适配器互斥保护。
-- 安装/校验/删除包会持有写锁；安装大包应在工作线程执行，用 `StorageCallbacks::progress` 回报进度，`cancelled` 取消。
-- 错误码见 `StorageErrorCode`：`NotFound`/`AlreadyExists`/`PermissionDenied`/`CorruptData`/`UnsupportedVersion`/`Busy`/`Cancelled` 等；`message` 含路径和原因，仅用于诊断。
+- 安装/更新/校验/删除包会持有写锁；大包应在工作线程执行：优先用 `AsyncStorageService`，或自行在工作线程调用并用 `StorageCallbacks::progress` 回报进度、`cancelled` 取消。
+- `updateFromSource()` 与读取接口、`removePackage()` 不能并发：更新会替换包目录，调用方应先停止读者（例如先让 `OsmxParser` 关闭文件）。
+- 错误码见 `StorageErrorCode`：`NotFound`/`AlreadyExists`/`PermissionDenied`/`CorruptData`/`UnsupportedVersion`/`Busy`/`Cancelled`/`VersionConflict` 等；`message` 含路径和原因，仅用于诊断。
 
 ## 9. 安全约定
 
@@ -284,42 +377,60 @@ cmake --build build -j1
 QT_QPA_PLATFORM=offscreen ctest --test-dir build -R storage-adapter --output-on-failure
 ./build/src/pal/linux/storage/p1-storage-cli info
 ./build/src/pal/linux/storage/p1-storage-cli packages verify demo-basemap
+# 下载/版本比对/增量更新（用开发树示例包当离线仓库来源）
+./build/src/pal/linux/storage/p1-storage-cli packages available resources/offline
+./build/src/pal/linux/storage/p1-storage-cli packages check resources/offline demo-basemap
+./build/src/pal/linux/storage/p1-storage-cli packages update resources/offline demo-basemap
 cmake --install build --prefix /tmp/p1-install
 /tmp/p1-install/bin/p1-storage-cli info
 ```
 
-已确认的潜在兼容点：仅用 Qt 6.0+ Core API；SQLite 用系统 `libsqlite3`；`QSaveFile`/`QDir::rename`/`QCryptographicHash` 为 Qt 5 起稳定接口。仍需在 Qt 6.4.2 实际编译确认 `QStringConverter` 等 CLI 头文件与编译器告警。
+已确认的潜在兼容点：仅用 Qt 6.0+ Core API（`QIODevice`、`QThread`、`QCryptographicHash::reset()`、`QUrl::isLocalFile()` 均为 Qt 5/6 稳定接口）；SQLite 用系统 `libsqlite3`。仍需在 Qt 6.4.2 实际编译确认 `QStringConverter` 等 CLI 头文件与编译器告警。
+
+### 10.3 2026-12-10 轮次（新增下载/更新/异步层）：**未构建、未测试**
+
+本轮新增 `PackageUpdate`、`PackageSource`、`AsyncStorageService` 三组源码与 8 个测试槽，但**没有执行任何构建或测试**：
+
+- 当前宿主终端不可用（`pwsh -Command` 每次以 `0xC0000142`（STATUS_DLL_INIT_FAILED）退出，`Get-Location` 等最小命令同样失败），无法运行 `cmake`/`ctest`/CLI；
+- 也没有可用的统一 Ubuntu 24.04 / Qt 6.4.2 环境（同上轮）。
+
+因此这一轮只能交付源码与文档，**不能声称编译通过或测试通过**；上表 10.1 的 20 passed 是上一轮既有代码的结果，不覆盖本轮新增文件。恢复环境后必须先按 10.2 的命令构建并跑 `ctest -R storage-adapter`，把新增测试槽的真实结果补写进本节，再考虑更新 `project.md` 状态。
 
 ## 11. 未实现 / 后续
 
 | 项目 | 状态 | 说明 |
 | --- | --- | --- |
-| Ubuntu/Qt 6.4.2 构建与 CTest | 未验证 | 无可用虚拟机；恢复后按 10.2 执行 |
-| 真实 `test.osmx` 打包/校验/安装 | 本机冒烟通过 | 49,356,479 B；Windows 单次 0.77/0.40/0.65 s，非基准；未与 `OsmxParser` 消费联调，大包未提交 |
-| G7/X07 下载、增量更新、回滚协议 | 待外部确认 | 当前只做本地包格式与安装/替换；`version`/`versionCode`/`sha256` 可复用 |
-| 应用内用户页面接入 | 由 1 号负责 | 偏好/收藏/历史接口已就绪，页面未接 |
+| 2026-12-10 新增源码的构建与 CTest | 未验证 | 宿主无终端、无 Ubuntu 环境；恢复后按 10.2 执行并补写 10.3 |
+| Ubuntu/Qt 6.4.2 构建与 CTest（既有 20 项） | 未验证 | 无可用虚拟机；恢复后按 10.2 执行 |
+| 真实 `test.osmx` 打包/校验/安装 | 本机冒烟通过（2026-12-01） | 49,356,479 B；Windows 单次 0.77/0.40/0.65 s，非基准；未与 `OsmxParser` 消费联调，大包未提交 |
+| G7 的 HTTP/HTTPS 下载协议本体 | 待外部确认 | 已提供 `PackageSourceReader` 传输缝与本地/离线实现；HTTP 实现待协议确认后新增，不动调用方 |
+| 二进制 delta patch / 压缩 / 加密 | 未实现 | 当前增量是文件级（未变化文件复用 + 变化文件整传 + 断点续传） |
+| 应用内用户页面接入 | 由 1 号负责 | 偏好/收藏/历史接口与 `AsyncStorageService` 已就绪，页面未接 |
 | 导入缓存改用 StorageAdapter | 未开始 | 现有 `imports/` 布局保持不变，避免破坏既有导入回归 |
-| 缓存淘汰/配额 | 未实现 | 不在本模块任务范围 |
+| 缓存淘汰/配额（含 `downloads/` 自动清理策略） | 未实现 | 仅提供 `clearDownloadCache()`，不做自动淘汰 |
 | 多进程并发安装锁 | 未实现 | 建议应用层单实例或后续加锁文件 |
 | Navit 对标 | 受阻（未测） | 见 `NAVIT-20261201-2-storage-adapter-01`；无统一 VM、无 Navit 基线 |
 
 ## 12. 文件清单
 
 ```text
-include/contracts/StorageAdapter.h       # 抽象接口（OfflineStore/UserStore/StorageAdapter）
-include/contracts/StorageTypes.h         # 值类型、错误码、回调、目录布局
+include/contracts/StorageAdapter.h       # 抽象接口（OfflineStore/UserStore/StorageAdapter/PackageSourceReader）
+include/contracts/StorageTypes.h         # 值类型、错误码、更新计划、回调、目录布局
 src/pal/linux/storage/
 ├── CMakeLists.txt
-├── StorageTypes.cpp
+├── StorageTypes.cpp               # 版本比较、更新计划摘要、枚举文本
 ├── StorageIo.{h,cpp}              # 流式哈希/复制、原子写、路径安全
 ├── SqliteDatabase.{h,cpp}         # 连接/语句/事务/schema 版本/完整性
 ├── StoragePaths.{h,cpp}           # 目录布局与 bundled 搜索
-├── OfflinePackage.{h,cpp}         # 清单解析/校验/序列化/建包
-├── OfflinePackageStore.{h,cpp}    # 列包/读资源/安装/替换/删除/校验
+├── OfflinePackage.{h,cpp}         # 清单解析/校验/序列化/建包/目录扫描
+├── OfflinePackageStore.{h,cpp}    # 列包/读资源/安装/替换/删除/校验/检查更新/增量更新
+├── PackageUpdate.{h,cpp}          # 清单差分、续传接收、哈希边传边算
+├── PackageSource.{h,cpp}          # LocalMirrorPackageSource（目录 / file:// 离线仓库）
+├── AsyncStorageService.{h,cpp}    # 后台单线程任务队列与 Qt 排队信号
 ├── UserDataStore.{h,cpp}          # SQLite 用户数据 CRUD
 ├── LinuxStorageAdapter.{h,cpp}    # 组合与生命周期
-├── tools/StorageCli.cpp           # info/packages/prefs/favorites/history/bench
-├── tests/StorageTests.cpp         # 18 个测试槽（另有 init/cleanup）
+├── tools/StorageCli.cpp           # info/db/packages(含 available/check/update)/prefs/favorites/history/bench
+├── tests/StorageTests.cpp         # 26 个测试槽（18 既有 + 8 新增，另有 init/cleanup）
 └── README.md                      # 模块速览
 
 resources/offline/demo-basemap/    # 合成示例包（随 cmake --install 分发）
@@ -328,6 +439,7 @@ docs/benchmarks/navit/NAVIT-20261201-2-storage-adapter-01.md
 
 ## 13. 记录
 
-- 本项目实现未新增关键算法方案抉择（存储格式/索引不属于 AGENTS 第 7 节列举的算法；未做缓存淘汰）。G7/X07 接口仍未确认，本模块不替代其协议。
-- Navit 对标：`NAVIT-20261201-2-storage-adapter-01`（受阻/未测，附恢复步骤）。
-- AI 记录：`ai_log.md` 对话 27；`project.md` 2026-12-01 记录。
+- 本轮（2026-12-10）按 AGENTS 第 3 节确认跨组接口 X07 采用**方案 A：传输抽象 + 本地/离线仓库，HTTP 预留 seam**；按第 7.1 节组员明确选择“忽略：仅本次跳过方案对比规则”，增量更新按单方案（文件级清单差分 + 未变化文件本地复用）实现，见 `DEC-20261210-2-offline-update-01`。
+- 存储格式/索引本身不属于 AGENTS 第 7 节列举的关键算法；本轮未做多方案对比试验，`decision_log.md` 已记录忽略范围与单方案去向，未补造对比数据。
+- Navit 对标：`NAVIT-20261201-2-storage-adapter-01`（受阻/未测，附恢复步骤）；本轮的下载/更新/异步能力同样没有 Navit 对比数据，待统一 VM 恢复后按 `docs/navit-benchmark.md` 补测（Navit 无对应“离线包增量更新”能力时应记“不适用”并说明依据）。
+- AI 记录：`ai_log.md` 对话 28；`project.md` 2026-12-10 记录。

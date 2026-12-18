@@ -18,13 +18,19 @@ add_library(p1_storage STATIC
     StoragePaths.cpp
     OfflinePackage.cpp
     OfflinePackageStore.cpp
+    PackageUpdate.cpp
+    PackageSource.cpp
     UserDataStore.cpp
     LinuxStorageAdapter.cpp
     PackageBackend.cpp
     PackageBackend.h
+    AsyncStorageService.cpp
     LinuxStorageAdapter.h
     OfflinePackage.h
     OfflinePackageStore.h
+    PackageUpdate.h
+    PackageSource.h
+    AsyncStorageService.h
     SqliteDatabase.h
     StorageIo.h
     UserDataStore.h)

@@ -36,6 +36,8 @@ public:
                         p1::contracts::StorageError* error = nullptr) override;
     bool removeFavorite(qint64 id, p1::contracts::StorageError* error = nullptr) override;
     QVector<p1::contracts::FavoritePlace> favorites(p1::contracts::StorageError* error = nullptr) const override;
+    bool favorite(qint64 id, p1::contracts::FavoritePlace* place,
+                  p1::contracts::StorageError* error = nullptr) const override;
 
     qint64 addHistory(const p1::contracts::HistoryEntry& entry,
                       p1::contracts::StorageError* error = nullptr) override;
@@ -43,6 +45,7 @@ public:
                                              p1::contracts::StorageError* error = nullptr) const override;
     int trimHistory(int keep, p1::contracts::StorageError* error = nullptr) override;
     bool clearHistory(p1::contracts::StorageError* error = nullptr) override;
+    bool removeHistory(qint64 id, p1::contracts::StorageError* error = nullptr) override;
 
 private:
     SqliteDatabase& database_;

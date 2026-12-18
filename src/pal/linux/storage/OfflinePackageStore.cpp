@@ -2,6 +2,7 @@
 #include "OfflinePackageStore.h"
 
 #include "OfflinePackage.h"
+#include "PackageUpdate.h"
 #include "StorageIo.h"
 
 #include <QDir>
@@ -63,38 +64,11 @@ QVector<contracts::OfflinePackageInfo> OfflinePackageStore::listPackages(
 
     QMap<QString, contracts::OfflinePackageInfo> packages;
     auto scan = [&](const QString& root, contracts::PackageSource source) {
-        const QDir directory(root);
-        if (!directory.exists()) return;
-        const QFileInfoList entries =
-            directory.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
-        for (const QFileInfo& entry : entries) {
-            if (entry.fileName().startsWith(QLatin1Char('.'))) continue;
-            if (entry.isSymLink()) {
-                if (problems) {
-                    problems->append(QStringLiteral("%1: 符号链接目录不作为离线包")
-                                         .arg(entry.absoluteFilePath()));
-                }
-                continue;
-            }
-            contracts::OfflinePackageInfo info;
-            contracts::StorageError readError;
-            if (!OfflinePackage::readManifest(entry.absoluteFilePath(), &info, &readError)) {
-                if (problems) {
-                    problems->append(QStringLiteral("%1: %2")
-                                         .arg(entry.absoluteFilePath(), readError.message));
-                }
-                continue;
-            }
-            if (entry.fileName() != info.id) {
-                if (problems) {
-                    problems->append(QStringLiteral("%1: 目录名与包 ID '%2' 不一致")
-                                         .arg(entry.absoluteFilePath(), info.id));
-                }
-                continue;
-            }
+        for (const contracts::OfflinePackageInfo& info :
+             OfflinePackage::scanPackageRoot(root, source, problems)) {
             if (packages.contains(info.id)) {
                 if (source == contracts::PackageSource::Installed) {
-                    info.source = source;
+                    // 用户安装包始终优先于同名 bundled 包。
                     packages.insert(info.id, info);
                 } else {
                     const contracts::OfflinePackageInfo existing = packages.value(info.id);
@@ -104,14 +78,12 @@ QVector<contracts::OfflinePackageInfo> OfflinePackageStore::listPackages(
                         if (problems) {
                             problems->append(
                                 QStringLiteral("%1: 与已发现的包 '%2' 版本不同（%3 vs %4），忽略")
-                                    .arg(entry.absoluteFilePath(), info.id, info.version,
-                                         existing.version));
+                                    .arg(info.rootPath, info.id, info.version, existing.version));
                         }
                     }
                 }
                 continue;
             }
-            info.source = source;
             packages.insert(info.id, info);
         }
     };
@@ -444,6 +416,223 @@ bool OfflinePackageStore::verifyDirectory(const contracts::OfflinePackageInfo& i
     }
     if (callbacks.progress) callbacks.progress(progressTo, QStringLiteral("校验完成"));
     return true;
+}
+
+QString OfflinePackageStore::downloadCacheDirectory(const QString& packageId) const {
+    return paths_.cacheRoot + QStringLiteral("/downloads/") + packageId;
+}
+
+bool OfflinePackageStore::planUpdate(const contracts::PackageSourceReader& source,
+                                     const QString& packageId,
+                                     const contracts::PackageUpdateOptions& options,
+                                     contracts::PackageUpdatePlan* plan,
+                                     contracts::StorageError* error) const {
+    if (error) error->clear();
+    if (!plan) {
+        return fail(error, contracts::StorageErrorCode::InvalidArgument,
+                    QStringLiteral("输出参数为空"));
+    }
+    QString reason;
+    if (!OfflinePackage::isSafePackageId(packageId, &reason)) {
+        return fail(error, contracts::StorageErrorCode::InvalidArgument,
+                    QStringLiteral("包 ID 不合法: %1").arg(reason), packageId);
+    }
+    contracts::OfflinePackageInfo candidate;
+    if (!source.packageInfo(packageId, &candidate, error)) return false;
+    if (candidate.id != packageId) {
+        return fail(error, contracts::StorageErrorCode::CorruptData,
+                    QStringLiteral("来源返回的包 ID '%1' 与请求 '%2' 不一致")
+                        .arg(candidate.id, packageId),
+                    packageId);
+    }
+    contracts::OfflinePackageInfo installed;
+    const bool hasInstalled = findPackage(packageId, &installed, nullptr);
+    *plan = buildPackageUpdatePlan(hasInstalled ? &installed : nullptr, candidate, options);
+    plan->installedReadOnly =
+        hasInstalled && installed.source == contracts::PackageSource::Bundled;
+    return true;
+}
+
+bool OfflinePackageStore::updateFromSource(const contracts::PackageSourceReader& source,
+                                           const QString& packageId,
+                                           const contracts::PackageUpdateOptions& options,
+                                           const contracts::StorageCallbacks& callbacks,
+                                           contracts::PackageUpdatePlan* plan,
+                                           contracts::StorageError* error) {
+    if (error) error->clear();
+    std::lock_guard<std::mutex> lock(mutationMutex_);
+    auto failWith = [&](contracts::StorageErrorCode code, const QString& message,
+                        const QString& path) { return fail(error, code, message, path); };
+
+    if (!paths_.isValid()) {
+        return failWith(contracts::StorageErrorCode::InvalidArgument,
+                        QStringLiteral("StoragePaths 未初始化"), QString());
+    }
+    QString reason;
+    if (!OfflinePackage::isSafePackageId(packageId, &reason)) {
+        return failWith(contracts::StorageErrorCode::InvalidArgument,
+                        QStringLiteral("包 ID 不合法: %1").arg(reason), packageId);
+    }
+    contracts::OfflinePackageInfo candidate;
+    if (!source.packageInfo(packageId, &candidate, error)) return false;
+    if (candidate.id != packageId) {
+        return failWith(contracts::StorageErrorCode::CorruptData,
+                        QStringLiteral("来源返回的包 ID '%1' 与请求 '%2' 不一致")
+                            .arg(candidate.id, packageId),
+                        packageId);
+    }
+    if (!ensureDirectory(paths_.userPackageRoot, error)) return false;
+
+    contracts::OfflinePackageInfo installed;
+    const bool hasInstalled = findPackage(packageId, &installed, nullptr);
+    PackageUpdatePlan current =
+        buildPackageUpdatePlan(hasInstalled ? &installed : nullptr, candidate, options);
+    current.installedReadOnly =
+        hasInstalled && installed.source == contracts::PackageSource::Bundled;
+    if (plan) *plan = current;
+
+    if (callbacks.progress) {
+        callbacks.progress(2, QStringLiteral("检查更新：%1").arg(current.summary()));
+    }
+    if (current.action == contracts::PackageUpdateAction::UpToDate) {
+        if (callbacks.progress) callbacks.progress(100, QStringLiteral("已是最新版本"));
+        return true;
+    }
+    if (current.action == contracts::PackageUpdateAction::Blocked) {
+        return failWith(contracts::StorageErrorCode::VersionConflict,
+                        QStringLiteral("候选版本 %1 低于已安装版本 %2，且未允许降级")
+                            .arg(current.availableVersion, current.installedVersion),
+                        packageId);
+    }
+    if (callbacks.cancelled && callbacks.cancelled()) {
+        return failWith(contracts::StorageErrorCode::Cancelled, QStringLiteral("更新已取消"),
+                        packageId);
+    }
+
+    const QString target = installedPackageDirectory(packageId);
+    const QString staging = paths_.userPackageRoot + QLatin1Char('/') + QLatin1Char('.') +
+                            packageId + QStringLiteral(".staging-") + uniqueSuffix();
+    if (!ensureDirectory(staging, error)) return false;
+    auto cleanup = [&]() {
+        contracts::StorageError ignored;
+        removeTree(staging, &ignored);
+    };
+
+    // 只有本地确实有同名包、且允许复用时，才从旧目录复制未变化文件。
+    const bool canReuse = options.reuseUnchangedFiles && hasInstalled && !installed.rootPath.isEmpty();
+    const qint64 totalBytes = std::max<qint64>(candidate.totalBytes, 1);
+    qint64 doneBytes = 0;
+    bool cancelled = false;
+
+    for (const contracts::OfflineFileInfo& file : candidate.files) {
+        if (callbacks.cancelled && callbacks.cancelled()) {
+            cancelled = true;
+            break;
+        }
+        const QString destination = staging + QLatin1Char('/') + file.path;
+        const int from = 3 + static_cast<int>((92 * doneBytes) / totalBytes);
+        const int to = 3 + static_cast<int>((92 * (doneBytes + file.bytes)) / totalBytes);
+
+        bool reused = false;
+        if (canReuse) {
+            contracts::OfflineFileInfo local;
+            if (packageFileEntry(installed, file.path, &local) && local.bytes == file.bytes &&
+                local.sha256.compare(file.sha256, Qt::CaseInsensitive) == 0) {
+                CopyFileRequest request;
+                request.source = installed.rootPath + QLatin1Char('/') + file.path;
+                request.destination = destination;
+                request.label = file.path;
+                request.expectedBytes = file.bytes;
+                request.expectedSha256 = file.sha256;
+                request.progressFrom = from;
+                request.progressTo = to;
+                contracts::StorageError copyError;
+                if (copyFileHashed(request, callbacks, nullptr, nullptr, &copyError)) {
+                    reused = true;
+                } else if (copyError.code == contracts::StorageErrorCode::Cancelled) {
+                    cancelled = true;
+                    break;
+                } else if (callbacks.log) {
+                    // 本地副本损坏或被改动：退回从来源重新下载同一文件。
+                    callbacks.log(QStringLiteral("本地文件不可复用，改为下载 %1（%2）")
+                                      .arg(file.path, copyError.message));
+                }
+            }
+        }
+        if (!reused) {
+            const QString partial = downloadCacheDirectory(packageId) + QLatin1Char('/') + file.path;
+            contracts::StorageError receiveError;
+            if (!receivePackageFile(source, packageId, file, partial, destination, callbacks, from,
+                                    to, &receiveError)) {
+                cleanup();
+                if (receiveError.code == contracts::StorageErrorCode::Cancelled) {
+                    return failWith(contracts::StorageErrorCode::Cancelled,
+                                    QStringLiteral("更新已取消（部分文件保留供续传）"), file.path);
+                }
+                if (error) *error = receiveError;
+                return false;
+            }
+        }
+        doneBytes += file.bytes;
+    }
+    if (cancelled) {
+        cleanup();
+        return failWith(contracts::StorageErrorCode::Cancelled,
+                        QStringLiteral("更新已取消（部分文件保留供续传）"), packageId);
+    }
+
+    if (callbacks.progress) callbacks.progress(96, QStringLiteral("写入清单"));
+    if (!writeFileAtomic(staging + QStringLiteral("/manifest.json"),
+                         OfflinePackage::serializeManifest(candidate), error)) {
+        cleanup();
+        return false;
+    }
+    if (options.verifyAfterUpdate) {
+        contracts::OfflinePackageInfo staged = candidate;
+        staged.rootPath = staging;
+        staged.manifestPath = staging + QStringLiteral("/manifest.json");
+        QStringList problems;
+        contracts::StorageError verifyError;
+        if (!verifyDirectory(staged, &problems, callbacks, &verifyError, 96, 99) ||
+            !problems.isEmpty()) {
+            cleanup();
+            if (!verifyError.isOk()) {
+                if (error) *error = verifyError;
+                return false;
+            }
+            return failWith(contracts::StorageErrorCode::CorruptData,
+                            QStringLiteral("更新后校验失败: %1")
+                                .arg(problems.join(QStringLiteral("; "))),
+                            staging);
+        }
+    }
+    if (callbacks.progress) callbacks.progress(99, QStringLiteral("发布离线包"));
+    const QFileInfo targetInfo(target);
+    if (!publishDirectory(staging, target, targetInfo.exists() || targetInfo.isSymLink(), error)) {
+        return false;
+    }
+    // 发布成功后该包的下载缓存已无用途。
+    {
+        contracts::StorageError ignored;
+        removeTree(downloadCacheDirectory(packageId), &ignored);
+    }
+    if (callbacks.progress) callbacks.progress(100, QStringLiteral("离线包已更新"));
+    if (callbacks.log) {
+        callbacks.log(QStringLiteral("%1（来源 %2）").arg(current.summary(), source.describe()));
+    }
+    return true;
+}
+
+bool OfflinePackageStore::clearDownloadCache(const QString& packageId,
+                                             contracts::StorageError* error) {
+    if (error) error->clear();
+    std::lock_guard<std::mutex> lock(mutationMutex_);
+    QString reason;
+    if (!OfflinePackage::isSafePackageId(packageId, &reason)) {
+        return fail(error, contracts::StorageErrorCode::InvalidArgument,
+                    QStringLiteral("包 ID 不合法: %1").arg(reason), packageId);
+    }
+    return removeTree(downloadCacheDirectory(packageId), error);
 }
 
 } // namespace p1::storage

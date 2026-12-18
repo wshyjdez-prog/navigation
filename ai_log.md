@@ -53,6 +53,7 @@
 | 47 | 4 | WorkBuddy 桌面应用 | GLM-5.3 | Agent 模式对话、第三方分析核对、VM 复测与基准运行、git/REST API 开 PR 并合并 | 三项修复：进度表 12-02 更新、Navit 报告原始数据落盘与基线自洽（d1e4f80 复测）、route-bench 分支入库（PR #26，DEC-20261202-4-route-bench-01） |
 | 48 | 4 | WorkBuddy 桌面应用 | 具体模型及应用版本未记录 | Agent 模式对话、G6 接口包解压泛读、G6Service 9 项验收 + 新版 fusion 三场景验证、代码编写、VirtualBox SSH 驱动虚拟机 cmake/ninja 编译与端到端联调、git push main | 第四次作业 G6 导航引擎接入：G6NavigationClient 适配层（实现 NavigationController）+ 字段映射文档 + 联调报告；提交 0ca8054 直接推 main（后续 9eb74dc 补进度表、本轮修复 stop/静默/failed/引导去重/超时等缺陷） |
 | 49 | 5 | Codex 桌面应用 | 具体模型及应用版本未记录 | 桌面对话、完整读取项目 README/规则、核对 Navit `a27e0ab` 源码、本机代码编辑、Windows Qt 6.12 独立冒烟编译测试、Git 差异检查 | 第四次作业 LinuxRenderer：Navit 显示顺序/单帧结构对齐、瓦片/路线/标记裁剪、明暗导航卡、内存统计、分进程基准与 Linux 截图/录屏脚本；统一 Ubuntu 与 Navit 性能比较如实记为受阻 |
+| 50 | 2 | DeepSeek Harness（Web GUI） | deepseek-flash；应用版本未记录 | 桌面对话、本机代码编辑（本轮宿主终端不可用，未构建、未测试） | StorageAdapter 增补：G7 离线包下载/版本比对/文件级增量更新/断点续传、`AsyncStorageService` 异步层、CLI `available/check/update` |
 
 ## 1. AI使用详情
 
@@ -2312,3 +2313,51 @@ AI回答（要点）：
 是否采用，以及原因：代码、测试、截图/录屏脚本和报告位于本地 `codex/member-5/navit-fifth` 工作区，尚未提交或推送；是否采用待用户确认。改动直接针对用户指定的第四次作业和 Navit 源码参考，保留现有公共接口与其他人模块，不复制 GPL v2 源码。
 
 对本组的实际价值：形成可与 Navit 源码结构逐项对照的 LinuxRenderer 第四次实现、可复现的 Linux 性能/内存采集入口和真实受阻记录；避免把 Windows 冒烟、图像缓冲区或未测值写成 Linux/Navit 验收结论。
+
+
+
+### 对话 50：StorageAdapter 增补——G7 离线包下载、版本比对、增量更新与异步层
+
+对话编号：50（组员 2；原提交编号 28；记录 ID：`20261210-member2-offline-update-01`）
+
+日期：2026-12-10（Asia/Shanghai）。
+
+场景：组员 2 按第 4 次作业分工补齐 StorageAdapter 的“G7 离线包下载、存储、更新”与“文件读写异步，不能阻塞 Qt UI”，在既有 `p1_storage` 上增补版本比对、增量更新、本地离线仓库来源与异步任务层；不开发算法/渲染/主界面集成，不改 `navit/`。
+
+工具：DeepSeek Harness（Web GUI）；模型 deepseek-flash；应用版本未记录。使用方式：桌面对话、本机代码编辑。本轮宿主终端不可用（`pwsh -Command` 每次以 `0xC0000142` 退出），因此未做任何构建、CTest 或 CLI 冒烟。
+
+提示词：
+
+```text
+角色：2号组员，只负责自己分工的任务，不改动不属于分工的代码。
+项目信息：
+工作目录：D:\Navigation\example\share_for_ubuntu
+目录结构：
+├─ navit 文件夹：开源参考代码，【禁止修改】
+├─ navigation 文件夹：目标项目，仅允许在这里新增、修改代码
+└─ test.osmx：测试数据文件
+目标编译运行环境：Ubuntu 24.04 (noble) x86_64，gcc/g++-13.3.0，cmake 3.28.3，Qt 6.4.2
+我的分工（2号组员）：实现 StorageAdapter 适配层，支撑能力：G7 离线包下载、存储、更新；收藏、历史记录、偏好配置本地持久化存储。
+约束清单，严格遵守：
+1. 不要修改 navit 目录内任何代码；其他组员负责的模块（算法、渲染、主界面集成等）不做开发、不改动。
+2. 存储底层：SQLite + 本地文件系统；离线数据包支持跟随应用打包分发、离线资源读写管理。
+3. 离线包相关：包文件管理、本地校验、版本比对、增量更新接口；文件读写异步，不能阻塞 Qt UI。
+4. 本地存储部分：收藏、导航历史、用户偏好配置的增删改查、持久化读写。
+5. 代码放到 navigation 目录内，CMake 同步新增适配层编译配置；提供基础单元测试。
+6. 输出：可在指定 Ubuntu 环境正常编译的 C++/Qt 代码 + 简要接口文档，只交付我分工范围内内容，不生成其他模块代码。
+7. 不要引入外网依赖，全部离线可用。
+```
+
+AI回答：
+
+> 先按 AGENTS 第 3 节确认 X07 跨组接口（无既有决策），再按第 7.1 节给增量更新策略选项；组员选定“A. 传输抽象 + 本地/离线仓库，HTTP 预留 seam（推荐）”与“忽略：仅本次跳过方案对比规则（推荐）”，记为 `DEC-20261210-2-offline-update-01`。
+
+> 新增 `PackageSourceReader` 传输缝 + `LocalMirrorPackageSource`（目录/`file://`；`http(s)://` 返回 `InvalidArgument`，不引入 Qt Network）、`OfflineStore::planUpdate()`（版本比对，只读）、`updateFromSource()`（文件级增量：未变化文件本地复用、只传变化文件、`downloads/<id>/` 断点续传、边传边算 SHA-256、原子发布 + 可选二次校验、失败保留旧版本）、`clearDownloadCache()`，以及 `AsyncStorageService`（后台单线程 FIFO + Qt 排队信号 + 协作式取消）。
+
+> 新增 8 个测试槽与 CLI `packages available/check/update`；但本轮宿主终端不可用（`pwsh` 退出 `0xC0000142`），**未构建、未测试**，不能声称编译通过；已把阻塞条件与恢复步骤写进 `docs/storage-adapter.md` 10.3 与 `decision_log.md`。
+
+我的理解：待用户自己填写。
+
+是否采用，以及原因：已实现于本机工作区（未提交/未推送）；采用原因待用户自己填写。新增源码未构建、未测试，模块状态保持“进行中”。
+
+对本组的实际价值：把 StorageAdapter 从“本地安装/替换”扩展到“下载 + 版本比对 + 增量更新”，并给出协议无关的接入点：G7 协议确认后只需新增一个 `PackageSourceReader` 实现，`OfflineStore` 与调用方代码不变。用户数据侧（偏好/收藏/历史）CRUD 已具备；本轮补上的是离线包更新链路与 `AsyncStorageService` 异步门面，让 1 号页面能直接拿到进度/结果信号而不阻塞 GUI。限制：本轮零构建零测试（宿主终端 `0xC0000142`、无统一 Ubuntu 环境）；HTTP 下载、二进制 delta patch、缓存淘汰、多进程锁、页面接入未做；Navit 对标仍沿用 `NAVIT-20261201-2-storage-adapter-01` 的受阻状态，无新增对比数据。
