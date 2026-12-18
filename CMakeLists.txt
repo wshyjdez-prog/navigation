@@ -41,7 +41,10 @@ if(P1_BUILD_VOICE)
         src/app/voice/VoicePage.cpp
         src/app/voice/VoicePage.h
         src/app/voice/DriveNavigationController.cpp
-        src/app/voice/DriveNavigationController.h)
+        src/app/voice/DriveNavigationController.h
+        src/app/voice/VoicePlaces.cpp
+        src/app/voice/VoicePlaces.h
+        src/app/MainWindowVoice.cpp)
 endif()
 add_library(p1_ui STATIC
     src/ui/map/MapDemoWidget.cpp
@@ -119,6 +122,9 @@ if(BUILD_TESTING)
         qt_add_executable(p1-voice-bridge-tests tests/VoiceBridgeTests.cpp)
         target_link_libraries(p1-voice-bridge-tests PRIVATE p1_ui Qt6::Test)
         add_test(NAME voice-bridge COMMAND p1-voice-bridge-tests)
+        # 1 号：语音地点查找基准（手动运行，不进 CTest；需要真实导入缓存）。
+        qt_add_executable(p1-voice-places-bench tools/bench/voice_places_bench.cpp)
+        target_link_libraries(p1-voice-places-bench PRIVATE p1_ui)
         set_tests_properties(voice-bridge PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
     endif()
 endif()

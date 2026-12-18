@@ -463,6 +463,7 @@ public:
         connect(locator_,&app::CurrentLocation::progress,this,[this](const QString& text){workflowStatus_=text;noticeTimer_.stop();updateNotice();});
         connect(locator_,&app::CurrentLocation::located,this,&MapPage::showMyLocation);
         connect(locator_,&app::CurrentLocation::failed,this,[this](const QString& reason){
+            if(std::exchange(locateAsStart_,false)) emit myLocationFailed(reason);
             locate_->setEnabled(true);canvas_->setProperty("myLocationError",reason);
             workflowStatus_=reason;noticeTimer_.stop();updateNotice();});
         connect(close,&QToolButton::clicked,this,&MapPage::closeSearch);
@@ -603,11 +604,35 @@ public slots:
         styleVoiceButton();
     }
     bool voiceListening() const {return voiceListening_;}
+    // 语音地点指令用的查询与操作（1 号，第 4 次作业）。
+    // 当前位置：导航中为车辆（地图匹配位置优先），否则为最近一次系统定位；都没有时为无效 QVariant（不用起点代替）。
+    QVariant currentPosition() const {
+        if(drive_->active()&&!drive_->arrived()) {
+            if(const auto p=drive_->matchedPosition()) return *p;
+            if(const auto p=drive_->truePosition()) return *p;
+        }
+        if(mine_) return mine_->geo;
+        return {};
+    }
+    QVariant viewCenter() const {if(!projection_) return {};return geoPoint({.5,.5});}
+    bool navigationActive() const {return drive_->active()&&!drive_->arrived();}
+    // 定位到我的位置；asStart=true 时把结果设为起点（导航中不改），结果经 myLocationFound/myLocationFailed 通知。
+    bool locateMeNow(bool asStart) {if(!projection_) return false;locateAsStart_=asStart;locateMe();return true;}
+    // 只规划不导航（起终点都有、未在计算时）。
+    bool planNow() {if(!projection_||flow_->busy()||!flow_->startPoint()||!flow_->endPoint()) return false;plan();return true;}
+    bool showRoute() {if(!routeReady()) return false;fitResults();return true;}
+    // 与菜单“路线模式”相同：更新选中项、工作流模式，并按新模式重新规划已有起终点。
+    void applyRouteMode(bool driving) {
+        if(auto* action=findChild<QAction*>(driving?"routeModeDriving":"routeModeGeneral")) action->trigger();
+    }
     // 语音状态/识别结果显示在地图提示区，6 秒后消退。
     void showVoiceStatus(const QString& text) {workflowStatus_=text;noticeTimer_.stop();updateNotice();noticeTimer_.start();}
 signals:
     // 点击地图语音按钮（开始或结束一次语音输入）。
     void voiceControlRequested();
+    // locateMeNow(true) 的结果：startSet 表示已设为起点；approximate 为 IP 城市级定位。
+    void myLocationFound(QPointF geo, bool startSet, bool approximate);
+    void myLocationFailed(const QString& reason);
     void framePublished();
     void pageRequested(const QString& id);
     void toggleMapOnlyRequested();
@@ -661,6 +686,9 @@ private:
         const bool navigating=drive_->active()&&!drive_->arrived();
         if(ip) {mine_.reset();if(!navigating){flow_->setEndpoint(true,geo);myStart_=geo;}}
         else mine_=UserFix{geo,p.accuracyM.value_or(0.0),false};
+        // 语音“定位我的位置/从这里出发”：系统定位结果也设为起点（导航中不改起点）。
+        const bool asStart=std::exchange(locateAsStart_,false);
+        if(asStart&&!ip&&!navigating) flow_->setEndpoint(true,geo);
         canvas_->setProperty("myLocationIsStart",ip&&!navigating);
         view_.moveCenter(mapProject(geo));clampView();schedule();regionTimer_.start();
         const QString accuracy=p.accuracyM?(*p.accuracyM>=1000?QStringLiteral("%1 km").arg(*p.accuracyM/1000,0,'f',1):QStringLiteral("%1 m").arg(*p.accuracyM,0,'f',0)):QStringLiteral("未知");
@@ -670,6 +698,7 @@ private:
         if(ip&&!locator_->systemProblem().isEmpty()) workflowStatus_+=QStringLiteral("；系统定位：")+locator_->systemProblem();
         lastStatus_=flow_->status();  // keep this message instead of the workflow's endpoint prompt
         noticeTimer_.stop();updateNotice();noticeTimer_.start();
+        if(asStart) emit myLocationFound(geo,!navigating,ip);
     }
     void updateNotice() {canvas_->setNotice(!regionStatus_.isEmpty()?regionStatus_:workflowStatus_);}
     bool routeReady() const {return flow_->state().route.size()>=2;}
@@ -1033,7 +1062,7 @@ private:
     quint64 revision_=0,sourceRevision_=0;bool pending_=false;
     QFutureWatcher<Prepared>* watcher_=nullptr;QFutureWatcher<QVector<app::ImportResult>>* catalog_=nullptr;
     QImage cache_,tile_;QString key_,tileKey_,regionStatus_,workflowStatus_,lastStatus_;
-    QPushButton* voiceButton_=nullptr;bool voiceListening_=false;
+    QPushButton* voiceButton_=nullptr;bool voiceListening_=false;bool locateAsStart_=false;
     QPushButton* searchButton_=nullptr;QFrame* searchBar_=nullptr;QLineEdit* searchInput_=nullptr;QLabel* poiInfo_=nullptr;
     QVector<data::PoiHit> pois_;int selectedPoi_=-1;
     QFutureWatcher<std::pair<QVector<data::PoiHit>,QString>>* poiSearch_=nullptr;std::shared_ptr<std::atomic_bool> poiCancel_=std::make_shared<std::atomic_bool>(false);

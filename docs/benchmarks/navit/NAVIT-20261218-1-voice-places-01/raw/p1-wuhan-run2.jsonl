@@ -1,0 +1,12 @@
+{"coldMs":3.615548,"distanceM":480,"found":true,"kind":"停车场","name":"停车场","query":"停车场","runs":20,"warmMedianMs":2.4408525,"warmP95Ms":2.795437}
+{"coldMs":6.441717,"distanceM":2474,"found":true,"kind":"加油站","name":"中国石化加油站","query":"加油站","runs":20,"warmMedianMs":5.915910500000001,"warmP95Ms":6.715658}
+{"coldMs":6.281995,"distanceM":1236,"found":true,"kind":"医院","name":"武汉市中医医院汉口院区","query":"医院","runs":20,"warmMedianMs":6.1828045,"warmP95Ms":6.685301}
+{"coldMs":2.622704,"distanceM":476,"found":true,"kind":"厕所","name":"厕所","query":"厕所","runs":20,"warmMedianMs":2.416121,"warmP95Ms":2.599799}
+{"coldMs":0.455807,"distanceM":2289,"found":true,"kind":"地铁站","name":"地铁站C出口","query":"地铁站","runs":20,"warmMedianMs":0.34744600000000003,"warmP95Ms":0.393779}
+{"coldMs":1.687373,"distanceM":2397,"found":true,"kind":"超市","name":"沃尔玛超市","query":"超市","runs":20,"warmMedianMs":1.611334,"warmP95Ms":1.680823}
+{"coldMs":18.429149,"distanceM":4483,"found":true,"kind":"充电站","name":"蔚来换电站","query":"充电站","runs":20,"warmMedianMs":18.341887,"warmP95Ms":19.148204}
+{"coldMs":0.979943,"distanceM":611,"found":true,"kind":"酒店","name":"江城明珠豪生大酒店","query":"酒店","runs":20,"warmMedianMs":0.730537,"warmP95Ms":0.834804}
+{"coldMs":37.770775,"distanceM":2474,"found":true,"kind":"加油站","name":"中国石化加油站","query":"中石化加油站","runs":20,"warmMedianMs":6.1433495,"warmP95Ms":6.7122}
+{"coldMs":0.340112,"distanceM":5163,"found":true,"kind":"tourism/attraction","name":"黄鹤楼","query":"黄鹤楼","runs":20,"warmMedianMs":0.155215,"warmP95Ms":0.189608}
+{"coldMs":4.224433,"distanceM":5941,"found":true,"kind":"动物园","name":"兔园动物园","query":"动物园","runs":20,"warmMedianMs":3.798787,"warmP95Ms":4.204893}
+{"coldMs":0.526043,"distanceM":21916,"found":true,"kind":"机场","name":"机场公务机楼","query":"机场","runs":20,"warmMedianMs":0.412554,"warmP95Ms":0.538667}

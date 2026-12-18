@@ -46,6 +46,20 @@
 | `p1::app::MainWindow` 新增 | `MainWindow(theme, parent, importCacheDirectory, UserDataService* = nullptr)`；槽 `toggleMapVoiceControl()`（地图语音按钮：授权 → 按需启动语音服务 → `listen(8000)`，聆听中再调用则结束）；`registerLazyPage(id, title, description, factory)`（首次打开才创建）；`navigateTo(destination, name, optional start, startName)`；`restoreLastMap()` 与信号 `restoreFinished(ok, message)`、`mapFramePublished()`；`constructionTrace()`（构造分段耗时） |
 | 地图页（`MapView.cpp` 内 `MapPage`）新增 | 槽 `navigateNow()`、`rerouteNow()`、`zoomIn()`、`zoomOut()`、`hasMap()`；信号 `favoriteRequested(geo, suggestedName)`（右键“收藏此地点…”、兴趣点“收藏…”）。语音按钮：信号 `voiceControlRequested()`，槽 `setVoiceControlAvailable(available, reason)`、`setVoiceListening(bool)`、`voiceListening()`、`showVoiceStatus(text)`；地图页不依赖语音模块，由 `MainWindow::toggleMapVoiceControl()` 接 `VoiceService`。应用层按字符串信号/`QMetaObject::invokeMethod` 调用 |
 
+### 3.2.1 语音地点指令（`src/app/voice/VoicePlaces.h`、`src/app/MainWindowVoice.cpp`）
+
+| 接口 | 说明 |
+| --- | --- |
+| `VoiceCommandKind` 新增 | `FindNearby`、`NavigateToNearby`、`SetStart`、`SetDestination`、`SetStartToMyLocation`、`WhereAmI`、`SaveFavorite`、`ClearRoute`、`RouteOverview`、`DrivingMode`、`GeneralMode`、`DarkTheme`、`LightTheme`；`argument` 为地点或收藏名。桥接对这些种类只发 `applicationCommandRequested(command)`，由 `MainWindow::handleVoiceAppCommand` 执行 |
+| `placeCategoryFor(spoken, bool* exact)` | 口语类别 → OSM 标签组（43 类）；`exact` 表示说法就是类别词 |
+| `findNearestPlace(cachePath, spoken, origin, maxKm=100, cancel)` | 同步，供工作线程调用。类别：经 2 号 `ImportedDataset::pois(bounds, category, ≤10000)` 由 1/3/10/30/100 km 框逐级查找；名称：`data::searchNearestPois`（DEC-20261111-1-poi-index-01）取 20 个再按完全相同/前缀/包含排序。返回 `PlaceHit{geo(x=经度), name, kindLabel, distanceM}` |
+| `nearestNamedPlace(cachePath, origin, radiusM=1000, cancel)` | 半径内最近的有名称兴趣点（“我在哪”） |
+| `spokenDistance(m)` | “约350米”“约2.4公里” |
+| 地图页新增槽 | `currentPosition()`（QVariant：导航中为匹配后车辆位置，否则最近一次定位，均无时无效）、`viewCenter()`、`navigationActive()`、`locateMeNow(asStart)`、`planNow()`、`showRoute()`、`applyRouteMode(driving)` |
+| 地图页新增信号 | `myLocationFound(geo, startSet, approximate)`、`myLocationFailed(reason)`：只对 `locateMeNow(true)` 发出 |
+
+线程：地点查找在 `QtConcurrent` 工作线程，`MainWindow` 只保留最近一次请求的取消令牌，旧结果到达时丢弃；起终点设置、规划与播报在 GUI 线程。
+
 ### 3.3 `p1::app::DriveNavigationController`（`src/app/voice/DriveNavigationController.h`）
 
 把地图页导航（`ui::SimulatedDrive`）以 4 号 `NavigationController` 契约暴露给 `VoiceNavigationBridge` 的**门面**，不是第二个状态机：

@@ -104,6 +104,39 @@ private slots:
         row("go to", "我想去黄鹤楼", VoiceCommandKind::NavigateTo, "黄鹤楼");
         row("noise", "今天天气不错", VoiceCommandKind::None);
         row("empty", "", VoiceCommandKind::None);
+        // 第 4 次作业：地点与地图操作指令。
+        row("find nearest parking", "定位最近的停车场", VoiceCommandKind::FindNearby, "停车场");
+        row("find nearest vosk spaces", "定位 最近 的 停车场", VoiceCommandKind::FindNearby, "停车场");
+        row("find nearby polite", "帮我找一下附近的加油站", VoiceCommandKind::FindNearby, "加油站");
+        row("nearest to me", "离我最近的医院在哪里", VoiceCommandKind::FindNearby, "医院");
+        row("nearby has", "附近有没有厕所", VoiceCommandKind::FindNearby, "厕所");
+        row("where is", "停车场在哪", VoiceCommandKind::FindNearby, "停车场");
+        row("navigate nearest", "导航到最近的加油站", VoiceCommandKind::NavigateToNearby, "加油站");
+        row("go nearby", "去附近的医院", VoiceCommandKind::NavigateToNearby, "医院");
+        row("locate me", "定位我的位置", VoiceCommandKind::SetStartToMyLocation);
+        row("locate bare", "定位", VoiceCommandKind::SetStartToMyLocation);
+        row("from here", "从这里出发", VoiceCommandKind::SetStartToMyLocation);
+        row("my location as start", "把我的位置设为起点", VoiceCommandKind::SetStartToMyLocation);
+        row("start at", "起点设为黄鹤楼", VoiceCommandKind::SetStart, "黄鹤楼");
+        row("from place", "从公司出发", VoiceCommandKind::SetStart, "公司");
+        row("place as start", "把武汉站设为起点", VoiceCommandKind::SetStart, "武汉站");
+        row("end at", "把终点设为武汉大学", VoiceCommandKind::SetDestination, "武汉大学");
+        row("destination is", "目的地是光谷广场", VoiceCommandKind::SetDestination, "光谷广场");
+        row("where am i", "我在哪", VoiceCommandKind::WhereAmI);
+        row("where am i now", "我现在在哪里", VoiceCommandKind::WhereAmI);
+        row("save here", "把这里收藏为家", VoiceCommandKind::SaveFavorite, "家");
+        row("save current", "收藏当前位置", VoiceCommandKind::SaveFavorite);
+        row("clear route", "清除路线", VoiceCommandKind::ClearRoute);
+        row("overview", "路线总览", VoiceCommandKind::RouteOverview);
+        row("driving mode", "切换到行车模式", VoiceCommandKind::DrivingMode);
+        row("general mode", "一般模式", VoiceCommandKind::GeneralMode);
+        row("dark", "夜间模式", VoiceCommandKind::DarkTheme);
+        row("light", "切换浅色主题", VoiceCommandKind::LightTheme);
+        row("traditional nearby", "定位最近的停車場", VoiceCommandKind::FindNearby, "停车场");
+        // 回归：原有指令不被新规则吞掉。
+        row("start still", "出发", VoiceCommandKind::StartNavigation);
+        row("cancel navigation still stop", "取消导航", VoiceCommandKind::StopNavigation);
+        row("navigate favorite still", "导航到公司", VoiceCommandKind::NavigateTo, "公司");
     }
     void parsesCommands() {
         QFETCH(QString, heard);

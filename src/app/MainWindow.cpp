@@ -20,6 +20,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QElapsedTimer>
+#include <utility>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QFutureWatcher>
@@ -183,13 +184,13 @@ MainWindow::MainWindow(Theme& theme, QWidget* parent, const QString& importCache
         if(mapCall("rerouteNow")) voiceBridge->announce(QStringLiteral("正在重新规划路线"),false);
         else voiceBridge->announce(QStringLiteral("当前没有可以重新规划的路线"),true);
     });
-    connect(voiceBridge,&VoiceNavigationBridge::navigateToRequested,this,[this,voiceBridge](const QString& name){
-        const auto favorite=userData_->findFavorite(name);
-        if(!favorite) {voiceBridge->announce(QStringLiteral("没有找到名为%1的收藏地点").arg(name),true);return;}
-        if(navigateTo(QPointF(favorite->lon,favorite->lat),favorite->name))
-            voiceBridge->announce(QStringLiteral("正在规划去%1的路线").arg(favorite->name),false);
-        else voiceBridge->announce(workflow_->startPoint()?QStringLiteral("请先加载地图"):QStringLiteral("已将%1设为终点，请先设置起点").arg(favorite->name),true);
-    });
+    // 导航到 X：收藏优先，其次最近的同名兴趣点或该类地点；地点、起终点与地图操作类指令见 MainWindowVoice.cpp。
+    voiceBridge_=voiceBridge;
+    connect(voiceBridge,&VoiceNavigationBridge::navigateToRequested,this,[this](const QString& name){
+        VoiceCommand c;c.kind=VoiceCommandKind::NavigateTo;c.argument=name;handleVoiceAppCommand(c);});
+    connect(voiceBridge,&VoiceNavigationBridge::applicationCommandRequested,this,&MainWindow::handleVoiceAppCommand);
+    connect(map,SIGNAL(myLocationFound(QPointF,bool,bool)),this,SLOT(voiceLocationFound(QPointF,bool,bool)));
+    connect(map,SIGNAL(myLocationFailed(QString)),this,SLOT(voiceLocationFailed(QString)));
     // 地图页语音按钮：点一下开始聆听，再点结束；首次使用征得麦克风同意（与语音助手页共用）。
     // 识别结果经 VoiceService::listenResult → 桥接解析指令，与语音助手页走同一路径。
     QMetaObject::invokeMethod(map,"setVoiceControlAvailable",Q_ARG(bool,true),Q_ARG(QString,QString()));
@@ -512,6 +513,29 @@ bool MainWindow::navigateTo(QPointF destination,const QString& name,std::optiona
     bool ok=false;QMetaObject::invokeMethod(map_,"navigateNow",Q_RETURN_ARG(bool,ok));
     if(ok) notify(QStringLiteral("正在规划到 %1 的路线").arg(name));
     return ok;
+}
+
+void MainWindow::voiceLocationFound(QPointF geo,bool startSet,bool approximate) {
+#ifdef P1_VOICE_AVAILABLE
+    if(!std::exchange(voiceLocatePending_,false)) return;
+    if(!startSet) {voiceReply(QStringLiteral("已定位到你的位置；导航中不修改起点"));return;}
+    startName_=std::make_pair(geo,QStringLiteral("我的位置"));
+    QString text=QStringLiteral("已将你的位置设为起点");
+    if(approximate) text+=QStringLiteral("，系统定位不可用，使用的是城市级网络定位，误差可能有几公里");
+    bool planned=false;
+    if(workflow_->endPoint()) QMetaObject::invokeMethod(map_,"planNow",Q_RETURN_ARG(bool,planned));
+    voiceReply(planned?text+QStringLiteral("，正在规划路线"):text);
+#else
+    Q_UNUSED(geo);Q_UNUSED(startSet);Q_UNUSED(approximate);
+#endif
+}
+
+void MainWindow::voiceLocationFailed(const QString& reason) {
+#ifdef P1_VOICE_AVAILABLE
+    if(std::exchange(voiceLocatePending_,false)) voiceReply(QStringLiteral("定位失败：")+reason,true);
+#else
+    Q_UNUSED(reason);
+#endif
 }
 
 void MainWindow::toggleMapVoiceControl() {

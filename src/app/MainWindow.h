@@ -8,6 +8,8 @@
 #include <functional>
 
 #include <optional>
+#include <atomic>
+#include <memory>
 
 class QLabel;
 class QPushButton;
@@ -20,6 +22,8 @@ namespace p1::app {
 class NavigationWorkflow;
 class UserDataService;
 class UserPage;
+class VoiceNavigationBridge;
+struct VoiceCommand;
 class MainWindow final : public QMainWindow {
     Q_OBJECT
 public:
@@ -59,6 +63,10 @@ public slots:
     void openPage(const QString& id) { setCurrentPage(id); }
     // 地图页语音按钮：开始/结束一次语音输入（构建不含语音时为空操作）。
     void toggleMapVoiceControl();
+private slots:
+    // 地图页 locateMeNow(true) 的结果（语音“定位我的位置”）。
+    void voiceLocationFound(QPointF geo, bool startSet, bool approximate);
+    void voiceLocationFailed(const QString& reason);
 protected:
     void resizeEvent(QResizeEvent* event) override;
 private:
@@ -72,6 +80,11 @@ private:
     void wireUserSystem(QWidget* map);
     void recordRouteHistory();
     void notify(const QString& message);
+    // 语音地点/起终点/地图操作（MainWindowVoice.cpp，构建含语音时定义）。
+    void handleVoiceAppCommand(const VoiceCommand& command);
+    void voiceReply(const QString& text, bool urgent = false);
+    void applyVoiceEndpoint(bool start, QPointF geo, const QString& name, bool navigate, const QString& detail);
+    void resolveVoicePlace(bool start, const QString& spoken, bool navigate, bool nearestOnly);
     ui::Theme& theme_;
     QFrame* sidebar_;
     QWidget *header_,*status_;
@@ -90,6 +103,9 @@ private:
     QMap<QString, QPushButton*> buttons_;
     QString currentId_;
     quint64 mapListenId_ = 0;  // 地图语音按钮发起的最近一次 listen
+    VoiceNavigationBridge* voiceBridge_ = nullptr;
+    std::shared_ptr<std::atomic_bool> voicePlaceCancel_;  // 最近一次语音地点查找；新请求使旧结果作废
+    bool voiceLocatePending_ = false;
     UserDataService* userData_ = nullptr;  // 由 main（QApplication）或本窗口持有，存活期不短于窗口
     NavigationWorkflow* workflow_ = nullptr;
     QWidget* map_ = nullptr;

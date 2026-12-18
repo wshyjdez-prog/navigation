@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 用户页面：收藏/历史/偏好，经 2 号接口本地存储 | `UserDataService` + “收藏历史”页 + 设置页偏好；全部经 `contracts::UserStore`（SQLite），重启保留 | 已完成（Ubuntu 测试通过） |
 | 离线数据（G7 离线包下载/存储/更新的界面接入；用户选择“1 号接入”） | “离线数据”页：列表、从目录安装、校验、删除、从本地/`file://` 仓库检查与增量更新、进度与取消（经 2 号 `AsyncStorageService`） | 已完成（Ubuntu 测试通过；`http(s)` 按 X07 方案 A 不支持） |
-| 语音完善：转向语音播报 / 语音控制 | 语音“导航到 + 收藏名”、重新规划、放大/缩小、开关播报（与地图页、设置页同步并记住）；暂停/继续/停止/还有多远作用于地图页真实导航 | 已完成（指令→地图导航链路自动测试；真人麦克风/扬声器未测） |
+| 语音完善：转向语音播报 / 语音控制 | 语音“导航到 + 收藏名”、重新规划、放大/缩小、开关播报（与地图页、设置页同步并记住）；暂停/继续/停止/还有多远作用于地图页真实导航；地图页麦克风按钮；地点指令（最近的某类地点设为目的地、语音定位设起点、按名称设起终点、我在哪、收藏这里、模式/主题，见 [NAVIT-20261218-1-voice-places-01](benchmarks/navit/NAVIT-20261218-1-voice-places-01.md)） | 已完成（指令→地图导航链路自动测试；真人麦克风/扬声器未测） |
 | 启动性能 | 非首屏页面延迟创建、首帧后工作线程恢复上次地图、`--startup-report` 分段打点、外部计时工具；Navit 对标 | 已测，见第 5 节 |
 | 最终集成/构建分发 | 版本 1.0.0；`BUILD_TESTING=OFF` Release 构建修复；`cmake --install` 附带 README/用户手册/API 文档 | 已完成（安装态验证见第 4 节） |
 | README/用户手册/API 文档汇总 | [用户手册](user-manual.md)、[API 文档](api.md)、README 第 4 次说明 | 已完成 |
@@ -70,7 +70,7 @@ main ──► UserDataService(StorageAdapter, 2 号) ──► MainWindow(theme
 | 负责人 | 文件 | 改动 | 影响 |
 | --- | --- | --- | --- |
 | 2 号 | （未改 2 号代码） | 离线数据页使用 `AsyncStorageService`、`LocalMirrorPackageSource`、`OfflineStore`；用户系统使用 `UserStore` | 2 号契约行为变化时需同步页面；页面只用公开接口 |
-| 5 号 / 3 号 | `src/ui/map/MapView.cpp` | 地图页新增公开槽 `navigateNow/rerouteNow/zoomIn/zoomOut/hasMap`、信号 `favoriteRequested`；右键与兴趣点卡片增加“收藏…” | 只加入口，不改绘制与规划逻辑 |
+| 5 号 / 3 号 | `src/ui/map/MapView.cpp` | 地图页新增公开槽 `navigateNow/rerouteNow/zoomIn/zoomOut/hasMap`、信号 `favoriteRequested`；右键与兴趣点卡片增加“收藏…”；语音按钮；语音地点指令用的 `currentPosition/viewCenter/navigationActive/locateMeNow/planNow/showRoute/applyRouteMode` 与 `myLocationFound/myLocationFailed` | 只加入口，不改绘制与规划逻辑 |
 | 3 / 5 号 | `src/ui/map/MapPage.cpp` | 算法页改为延迟创建，创建时从工作流读取已有起终点；状态同步 lambda 提取为 `syncState` 并在创建时调用一次 | 算法页行为不变；打开时机变为首次点击 |
 | 4 号 | `src/navigation/CMakeLists.txt` | `p1_geo_projector` 库定义移出 `if(BUILD_TESTING)`，修复 `BUILD_TESTING=OFF` 时 `-lp1_geo_projector` 找不到 | 发布构建可链接；测试构建不变 |
 | 全体 | `tests/UiTests.cpp`、`tests/BusinessTests.cpp` | 测试使用临时用户数据目录；页面数改为 6/5（含语音/不含），断言算法页延迟创建 | 测试不再污染真实用户数据 |

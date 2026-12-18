@@ -33,12 +33,26 @@ enum class VoiceCommandKind {
     ZoomOut,
     NavigateTo,
     VoiceGuidanceOn,
-    VoiceGuidanceOff
+    VoiceGuidanceOff,
+    // 第 4 次作业新增（地点与地图操作，由应用层执行）：
+    FindNearby,            // “定位最近的停车场”：最近的该类地点设为终点
+    NavigateToNearby,      // “导航到最近的加油站”：设为终点并开始导航
+    SetStart,              // “起点设为黄鹤楼”“从公司出发”
+    SetDestination,        // “终点设为武汉大学”
+    SetStartToMyLocation,  // “定位我的位置”“从这里出发”：定位并设为起点
+    WhereAmI,              // “我在哪”
+    SaveFavorite,          // “把这里收藏为家”
+    ClearRoute,            // “清除路线”
+    RouteOverview,         // “路线总览”
+    DrivingMode,           // “行车模式”
+    GeneralMode,           // “一般模式”
+    DarkTheme,             // “夜间模式”
+    LightTheme             // “白天模式”
 };
 
 struct VoiceCommand {
     VoiceCommandKind kind = VoiceCommandKind::None;
-    QString argument;  // NavigateTo 的目的地名称
+    QString argument;  // NavigateTo/SetStart/SetDestination 的地点、FindNearby 的类别或名称、SaveFavorite 的收藏名
     QString heard;     // 原始识别文本
 };
 
@@ -70,6 +84,8 @@ signals:
     void rerouteRequested();
     void navigateToRequested(const QString& destination);
     void zoomRequested(bool zoomIn);
+    // 地点、起终点、路线显示与模式等需要地图数据的指令（FindNearby 及之后新增的种类）。
+    void applicationCommandRequested(const p1::app::VoiceCommand& command);
     void announcement(const QString& text);
 
 private:

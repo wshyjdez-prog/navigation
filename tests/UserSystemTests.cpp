@@ -13,6 +13,7 @@
 #ifdef P1_VOICE_AVAILABLE
 #include "app/voice/DriveNavigationController.h"
 #include "app/voice/VoiceNavigationBridge.h"
+#include "app/voice/VoicePlaces.h"
 #include "app/voice/VoiceService.h"
 #endif
 
@@ -39,6 +40,20 @@ QByteArray roads() {
 <node id="3" lat="30.593" lon="114.307"/><node id="4" lat="30.594" lon="114.305"/><node id="5" lat="30.594" lon="114.306"/>
 <way id="10"><nd ref="1"/><nd ref="2"/><nd ref="3"/><tag k="highway" v="residential"/><tag k="oneway" v="yes"/><tag k="name:zh" v="真实数据测试路"/></way>
 <way id="11"><nd ref="4"/><nd ref="5"/><tag k="highway" v="residential"/></way></osm>)";
+}
+// 同一路网 + 兴趣点：两个无名停车场（近/远）、一个有名加油站、一个有名餐厅。
+QByteArray roadsWithPois() {
+    return R"(<osm version="0.6">
+<node id="1" lat="30.593" lon="114.305"/><node id="2" lat="30.593" lon="114.306"/>
+<node id="3" lat="30.593" lon="114.307"/><node id="4" lat="30.594" lon="114.305"/><node id="5" lat="30.594" lon="114.306"/>
+<node id="20" lat="30.5931" lon="114.3068"><tag k="amenity" v="parking"/></node>
+<node id="21" lat="30.6100" lon="114.3300"><tag k="amenity" v="parking"/></node>
+<node id="22" lat="30.5938" lon="114.3052"><tag k="amenity" v="fuel"/><tag k="name" v="测试石化加油站"/></node>
+<node id="23" lat="30.5940" lon="114.3061"><tag k="amenity" v="restaurant"/><tag k="name" v="江边测试餐厅"/></node>
+<way id="10"><nd ref="1"/><nd ref="2"/><nd ref="3"/><tag k="highway" v="residential"/><tag k="name:zh" v="真实数据测试路"/></way>
+<way id="11"><nd ref="4"/><nd ref="5"/><tag k="highway" v="residential"/></way>
+<way id="12"><nd ref="1"/><nd ref="4"/><tag k="highway" v="residential"/></way>
+<way id="13"><nd ref="2"/><nd ref="5"/><tag k="highway" v="residential"/></way></osm>)";
 }
 bool writeFile(const QString& path, const QByteArray& bytes) {
     QDir().mkpath(QFileInfo(path).absolutePath());
@@ -361,6 +376,109 @@ private slots:
         bridge->handleRecognized(QStringLiteral("打开语音播报"));
         QVERIFY(window.findChild<QPushButton*>("navigationVoice")->isChecked());
         QVERIFY(bridge->guidanceEnabled());
+    }
+
+    // 地点类语音指令：最近的停车场（无名、按类别）、按名称设终点、附近有没有、我在哪、收藏这里、
+    // 收藏名设起点、路线模式、总览、清除、主题。识别文本直接注入桥接（ASR 链路由上一用例覆盖）。
+    void voicePlaceCommandsOnMap() {
+        const QString source = dir_->filePath("pois.osm");
+        QVERIFY(writeFile(source, roadsWithPois()));
+        const auto imported = data::OsmImportParser(dir_->filePath("cache")).parse(source, {}, {}, {});
+        QVERIFY2(imported.ok, qPrintable(imported.error));
+        ui::Theme theme;
+        app::MainWindow window(theme, nullptr, dir_->filePath("cache"));
+        window.show();
+        auto* voice = window.findChild<app::VoiceService*>("voiceService");
+        auto* bridge = window.findChild<app::VoiceNavigationBridge*>("voiceNavigationBridge");
+        QVERIFY(voice && bridge);
+        app::VoiceOptions o;
+        o.ttsBackend = "none";  // 只检查文字回复，不加载 TTS
+        o.asrBackend = "none";
+        voice->setOptions(o);
+        auto* flow = window.workflow();
+        QSignalSpy done(flow, &app::NavigationWorkflow::completed);
+        flow->load(imported, 30.593, 114.305, 1);
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 10000);
+        QVERIFY(window.setCurrentPage("map"));
+        auto* canvas = window.findChild<QWidget*>("mapRenderCanvas");
+        QTRY_VERIFY_WITH_TIMEOUT(canvas->property("hasFrame").toBool(), 10000);
+        auto* notice = window.findChild<QLabel*>("workspaceNotice");
+        const auto near = [](std::optional<QPointF> p, double lon, double lat) {
+            return p && std::abs(p->x() - lon) < 1e-6 && std::abs(p->y() - lat) < 1e-6;
+        };
+
+        // 没有起点也没有定位：拒绝并提示。
+        QCOMPARE(bridge->handleRecognized(QStringLiteral("定位最近的停车场")).kind, app::VoiceCommandKind::FindNearby);
+        QVERIFY2(notice->text().contains(QStringLiteral("请先设置起点")), qPrintable(notice->text()));
+        QVERIFY(!flow->endPoint());
+
+        // 有起点：最近的（无名）停车场设为终点并规划路线，不开始导航。
+        flow->setEndpoint(true, QPointF(114.305, 30.593));
+        QElapsedTimer timer;
+        timer.start();
+        const int before = done.count();
+        bridge->handleRecognized(QStringLiteral("定位最近的停车场"));
+        QTRY_VERIFY_WITH_TIMEOUT(near(flow->endPoint(), 114.3068, 30.5931), 10000);
+        qInfo() << "nearest parking resolved in" << timer.elapsed() << "ms";
+        QVERIFY2(notice->text().contains(QStringLiteral("最近的停车场")), qPrintable(notice->text()));
+        QTRY_VERIFY_WITH_TIMEOUT(done.count() > before && !flow->busy(), 10000);
+        QVERIFY2(flow->lastResult().ok, qPrintable(flow->status()));
+        bool navigating = true;
+        QVERIFY(QMetaObject::invokeMethod(window.findChild<QWidget*>("mapPage"), "navigationActive", Q_RETURN_ARG(bool, navigating)));
+        QVERIFY(!navigating);
+
+        // 按名称设终点（兴趣点，非收藏）；“附近有没有加油站”取最近的加油站。
+        bridge->handleRecognized(QStringLiteral("终点设为江边测试餐厅"));
+        QTRY_VERIFY_WITH_TIMEOUT(near(flow->endPoint(), 114.3061, 30.5940), 10000);
+        bridge->handleRecognized(QStringLiteral("附近有没有加油站"));
+        QTRY_VERIFY_WITH_TIMEOUT(near(flow->endPoint(), 114.3052, 30.5938), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(notice->text().contains(QStringLiteral("测试石化加油站")), 10000);
+
+        // 我在哪：无定位时以起点为参照，报最近的有名称地点。
+        bridge->handleRecognized(QStringLiteral("我在哪"));
+        QTRY_VERIFY_WITH_TIMEOUT(notice->text().contains(QStringLiteral("起点在测试石化加油站附近")), 10000);
+
+        // 收藏这里（无定位时为起点），再用收藏名设起点。
+        bridge->handleRecognized(QStringLiteral("把这里收藏为测试点"));
+        const auto saved = window.userData()->findFavorite(QStringLiteral("测试点"));
+        QVERIFY(saved && std::abs(saved->lon - 114.305) < 1e-6 && std::abs(saved->lat - 30.593) < 1e-6);
+        QTRY_VERIFY_WITH_TIMEOUT(!flow->busy(), 10000);
+        bridge->handleRecognized(QStringLiteral("清除路线"));
+        QVERIFY(!flow->startPoint() && !flow->endPoint());
+        bridge->handleRecognized(QStringLiteral("起点设为测试点"));
+        QVERIFY(near(flow->startPoint(), 114.305, 30.593));
+        QVERIFY(notice->text().contains(QStringLiteral("测试点")));
+
+        // 路线模式、主题。
+        bridge->handleRecognized(QStringLiteral("切换到行车模式"));
+        QCOMPARE(flow->routeMode(), app::RouteMode::Driving);
+        QVERIFY(window.findChild<QAction*>("routeModeDriving")->isChecked());
+        bridge->handleRecognized(QStringLiteral("一般模式"));
+        QCOMPARE(flow->routeMode(), app::RouteMode::General);
+        bridge->handleRecognized(QStringLiteral("夜间模式"));
+        QVERIFY(theme.isDark());
+        bridge->handleRecognized(QStringLiteral("白天模式"));
+        QVERIFY(!theme.isDark());
+        bridge->handleRecognized(QStringLiteral("路线总览"));
+        QVERIFY(notice->text().contains(QStringLiteral("没有路线")));
+
+        // 远处无该类地点：100 km 内没有“动物园”。
+        bridge->handleRecognized(QStringLiteral("最近的动物园"));
+        QTRY_VERIFY_WITH_TIMEOUT(notice->text().contains(QStringLiteral("没有找到动物园")), 10000);
+    }
+
+    // 类别词表：完全相同 vs 只包含类别词（先按名称找）。
+    void placeCategories() {
+        bool exact = false;
+        auto c = app::placeCategoryFor(QStringLiteral("停车场"), &exact);
+        QVERIFY(c && exact && c->label == QStringLiteral("停车场"));
+        c = app::placeCategoryFor(QStringLiteral("一个停车场吧"), &exact);
+        QVERIFY(c && exact);
+        c = app::placeCategoryFor(QStringLiteral("中石化加油站"), &exact);
+        QVERIFY(c && !exact && c->label == QStringLiteral("加油站"));
+        QVERIFY(!app::placeCategoryFor(QStringLiteral("黄鹤楼")));
+        QCOMPARE(app::spokenDistance(347), QStringLiteral("约350米"));
+        QCOMPARE(app::spokenDistance(2440), QStringLiteral("约2.4公里"));
     }
 
     // 地图页语音按钮：Piper 合成“开始导航”作为麦克风输入（Vosk 识别），点击按钮 → 聆听 → 指令 → 地图提示。

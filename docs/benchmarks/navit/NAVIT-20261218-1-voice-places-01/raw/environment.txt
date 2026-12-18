@@ -1,0 +1,11 @@
+date: 2026-12-18T15:26:49+08:00
+kernel: 7.0.0-44-generic
+model name	: 13th Gen Intel(R) Core(TM) i7-13620H
+nproc: 8
+Mem:            9938        3205        2903         168        4376        6733
+os: Ubuntu 24.04.5 LTS
+bench: build/p1-voice-places-bench sha256=f8f8627606ba975fed525aaa5294228e2b6178e6e1a4106df9fae83bfd7ccfc1 (Release)
+cache: imports/d08fd759-a0e9-44fe-aa9f-183e20a53580.sqlite bytes=271568896 source=hubei-261109.osm.pbf
+origin: 114.305,30.593 (武汉江汉路一带，公共地标)
+runs: 3 processes x (1 cold + 20 warm) per query
+command: build/p1-voice-places-bench <cache> 114.305 30.593 20
