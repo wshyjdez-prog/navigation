@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28.3)
-project(P1Navigation VERSION 0.2.0 LANGUAGES CXX)
+project(P1Navigation VERSION 1.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,7 +39,9 @@ if(P1_BUILD_VOICE)
         src/app/voice/VoiceNavigationBridge.cpp
         src/app/voice/VoiceNavigationBridge.h
         src/app/voice/VoicePage.cpp
-        src/app/voice/VoicePage.h)
+        src/app/voice/VoicePage.h
+        src/app/voice/DriveNavigationController.cpp
+        src/app/voice/DriveNavigationController.h)
 endif()
 add_library(p1_ui STATIC
     src/ui/map/MapDemoWidget.cpp
@@ -68,6 +70,13 @@ add_library(p1_ui STATIC
     src/app/guidance/GuidanceAnnouncer.h
     src/app/location/CurrentLocation.cpp
     src/app/location/CurrentLocation.h
+    # 1 号（第 4 次作业）：用户系统（收藏/历史/偏好）与离线数据页，经 2 号 StorageAdapter。
+    src/app/user/UserDataService.cpp
+    src/app/user/UserDataService.h
+    src/app/user/UserPage.cpp
+    src/app/user/UserPage.h
+    src/app/user/OfflinePage.cpp
+    src/app/user/OfflinePage.h
     ${P1_UI_VOICE_SOURCES}
     src/app/MainWindow.cpp)
 target_include_directories(p1_ui PUBLIC src)
@@ -76,7 +85,7 @@ if(P1_BUILD_VOICE)
     set(P1_UI_VOICE_LIBRARIES p1_voice)
     target_compile_definitions(p1_ui PUBLIC P1_VOICE_AVAILABLE=1)
 endif()
-target_link_libraries(p1_ui PUBLIC p1_ui_common p1_import_page Qt6::Widgets p1_renderer ${P1_UI_VOICE_LIBRARIES} PRIVATE Qt6::Concurrent Qt6::Network)
+target_link_libraries(p1_ui PUBLIC p1_ui_common p1_import_page Qt6::Widgets p1_renderer p1_storage ${P1_UI_VOICE_LIBRARIES} PRIVATE Qt6::Concurrent Qt6::Network)
 # 1 号：地图页真实定位（4 号 GeoClue2 LocationAdapter）；Qt6::DBus 缺失时只保留模拟定位。
 if(TARGET p1_pal_location)
     target_link_libraries(p1_ui PUBLIC p1_pal_location)
@@ -92,12 +101,19 @@ set_target_properties(p1-navigation PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
 install(TARGETS p1-navigation RUNTIME DESTINATION bin)
 # 1 号：桌面入口（应用 ID p1-navigation，GeoClue2 按 desktop id 授权定位）。
 install(FILES packaging/linux/p1-navigation.desktop DESTINATION share/applications)
+# 1 号（第 4 次作业）：用户手册、API 文档与 README 随应用分发（帮助对话框指向此处）。
+install(FILES README.md docs/user-manual.md docs/api.md DESTINATION share/doc/p1-navigation)
 
 if(BUILD_TESTING)
     qt_add_executable(p1-ui-tests tests/UiTests.cpp)
     target_link_libraries(p1-ui-tests PRIVATE p1_ui Qt6::Test)
     add_test(NAME ui-contracts COMMAND p1-ui-tests)
     set_tests_properties(ui-contracts PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    # 1 号（第 4 次作业）：收藏/历史/偏好、离线数据页、语音控制接入地图导航（临时 SQLite，真实 A*）。
+    qt_add_executable(p1-user-system-tests tests/UserSystemTests.cpp)
+    target_link_libraries(p1-user-system-tests PRIVATE p1_ui Qt6::Test)
+    add_test(NAME user-system COMMAND p1-user-system-tests)
+    set_tests_properties(user-system PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     if(P1_BUILD_VOICE)
         # 1 号：语音服务与导航桥接（真实 LinuxVoiceAdapter，WAV 输入输出，无需声卡）。
         qt_add_executable(p1-voice-bridge-tests tests/VoiceBridgeTests.cpp)

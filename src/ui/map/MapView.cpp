@@ -559,11 +559,37 @@ public:
         if(catalog_) catalog_->waitForFinished();
         if(poiSearch_) {poiCancel_->store(true);poiSearch_->waitForFinished();}
     }
+public slots:
+    // 1 号（第 4 次作业）：供应用层（收藏/历史/语音指令）调用的入口；与地图按钮走同一流程。
+    // 有起终点时规划（需要时）并开始导航；返回 false 表示条件不满足（无地图/无起终点/计算中）。
+    bool navigateNow() {
+        if(!projection_||flow_->busy()||!flow_->startPoint()||!flow_->endPoint()) return false;
+        if(drive_->active()) drive_->stop();
+        navigate();return true;
+    }
+    // 语音“重新规划”：导航中从当前匹配位置（无匹配时用起点）重新规划到终点并继续导航。
+    bool rerouteNow() {
+        if(!projection_||flow_->busy()||!flow_->endPoint()) return false;
+        if(drive_->active()&&!drive_->arrived()) {
+            const auto from=drive_->matchedPosition()?drive_->matchedPosition():drive_->truePosition();
+            drive_->stop();
+            if(from) flow_->setEndpoint(true,*from);
+        }
+        if(!flow_->startPoint()) return false;
+        flow_->stopNavigation();navigateAfterPlan_=true;plan();
+        if(!flow_->busy()) navigateAfterPlan_=false;
+        return true;
+    }
+    void zoomIn() {zoom(.8);}
+    void zoomOut() {zoom(1.25);}
+    bool hasMap() const {return projection_!=nullptr;}
 signals:
     void framePublished();
     void pageRequested(const QString& id);
     void toggleMapOnlyRequested();
     void poiResultsReady();
+    // 1 号（第 4 次作业）：右键“收藏此地点”/兴趣点“收藏”；x=经度, y=纬度。名称由应用层对话框确认。
+    void favoriteRequested(QPointF geo, const QString& suggestedName);
 private:
     QPointF geoPoint(QPointF fraction) const {
         const auto actual=aspectView(view_,canvas_->size());
@@ -749,6 +775,8 @@ private:
         menu->addSeparator();auto* route=menu->addAction("计算路线");route->setObjectName("planMapRoute");
         route->setEnabled(!flow_->busy()&&flow_->startPoint()&&flow_->endPoint());connect(route,&QAction::triggered,this,&MapPage::plan);
         auto* clear=menu->addAction("清除起终点与路线");connect(clear,&QAction::triggered,flow_,&app::NavigationWorkflow::clearEndpoints);
+        menu->addSeparator();auto* favorite=menu->addAction("收藏此地点…");favorite->setObjectName("favoriteMapPoint");
+        connect(favorite,&QAction::triggered,this,[this,point]{emit favoriteRequested(point,QString());});
         menu->popup(canvas_->mapToGlobal(position));
     }
     QPointF poiScreen(int i) const {
@@ -829,6 +857,8 @@ private:
         connect(go,&QAction::triggered,this,[this,target,name]{
             flow_->setEndpoint(false,target);workflowStatus_=QString("终点：%1").arg(name);
             if(flow_->startPoint()) plan();});
+        auto* favorite=menu->addAction("收藏…");favorite->setObjectName("poiFavorite");
+        connect(favorite,&QAction::triggered,this,[this,target,name]{emit favoriteRequested(target,name);});
         // Opens right next to the point.
         menu->popup(canvas_->mapToGlobal(poiScreen(i).toPoint()+QPoint(10,-6)));
     }

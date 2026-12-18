@@ -61,6 +61,8 @@ class BusinessTests:public QObject{
 private slots:
     void initTestCase(){QCoreApplication::setOrganizationName("P1Linux");QCoreApplication::setApplicationName("p1-navigation");}
     void init(){dir_=std::make_unique<QTemporaryDir>();source_=dir_->filePath("roads.osm");write(source_,fixture());
+        // 用户系统（收藏/历史/偏好）写入每个用例自己的临时库，不碰真实用户数据，也不在用例间残留偏好。
+        qputenv("P1_STORAGE_DATA_DIR",dir_->filePath("storage").toUtf8());
         imported_=data::OsmImportParser(dir_->filePath("cache")).parse(source_,{},{},{});QVERIFY2(imported_.ok,qPrintable(imported_.error));}
     void regionalRoads(){data::ImportedDataset cache(imported_.cachePath);auto ds=cache.roads({30.59,114.30,30.60,114.31,true});
         QCOMPARE(ds->wayCount(),quint32(2));QCOMPARE(ds->nodeCount(),quint32(5));QCOMPARE(ds->edges().size(),4);

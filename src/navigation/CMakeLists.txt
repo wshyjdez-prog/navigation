@@ -74,6 +74,15 @@ target_compile_options(p1-location-demo PRIVATE
     "$<$<CXX_COMPILER_ID:GNU,Clang>:-Wall;-Wextra;-Wpedantic>"
     "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
 
+# GeoProjector：WGS84 ⇄ 米 横轴墨卡托，Boost.Geometry srs（DEC-20261201-1-geo-projector-01）。
+# 1 号（第 4 次作业，发布构建修复）：应用 p1_ui 链接本库，必须在 BUILD_TESTING 之外定义，
+# 否则 -DBUILD_TESTING=OFF 的发布构建在链接 p1-navigation 时找不到 -lp1_geo_projector。
+if(P1_NAVIGATION_REAL_PLANNER AND NOT TARGET p1_geo_projector)
+    add_library(p1_geo_projector STATIC GeoProjector.cpp GeoProjector.h)
+    target_link_libraries(p1_geo_projector PRIVATE Boost::headers)
+    target_link_libraries(p1_geo_projector PUBLIC p1_navigation p1_algorithms_model)
+endif()
+
 if(BUILD_TESTING)
     find_package(Qt6 6.4.2 EXACT REQUIRED COMPONENTS Test)
     qt_add_executable(p1-navigation-tests tests/LocationReplayTests.cpp)
@@ -176,10 +185,7 @@ if(P1_NAVIGATION_REAL_PLANNER)
     endif()
     find_package(Qt6 6.4.2 EXACT REQUIRED COMPONENTS Concurrent)
 
-    # GeoProjector：WGS84 ⇄ 米 横轴墨卡托，Boost.Geometry srs（DEC-20261201-1-geo-projector-01）。
-    add_library(p1_geo_projector STATIC GeoProjector.cpp GeoProjector.h)
-    target_link_libraries(p1_geo_projector PRIVATE Boost::headers)
-    target_link_libraries(p1_geo_projector PUBLIC p1_navigation p1_algorithms_model)
+    # GeoProjector（p1_geo_projector）在本文件 BUILD_TESTING 之外定义，应用目标也依赖它。
 
     # 真实规划器对接演示：样例路网 + BoostRoutePlanner + GeoProjector，
     # 成功 / stop 取消静默 / 不可达 / 非节点端点四条链路全部经桥正确回流。退出码 0 即成功。

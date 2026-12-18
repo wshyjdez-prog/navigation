@@ -26,6 +26,8 @@ private slots:
         theme_ = new p1::ui::Theme(this);
         theme_->apply(*qApp);
         cache_ = new QTemporaryDir;
+        // 每个用例独立的本地数据库：偏好（主题、路线模式）不在用例或多次运行之间残留。
+        qputenv("P1_STORAGE_DATA_DIR", QDir(cache_->path()).filePath("storage").toUtf8());
         window_ = new p1::app::MainWindow(*theme_,nullptr,cache_->path());
         window_->show();
         QVERIFY(QTest::qWaitForWindowExposed(window_));
@@ -118,11 +120,16 @@ private slots:
         auto* replacement = new QWidget;
         QVERIFY(window_->registerPage("import","已接入页面","测试模块替换",replacement));
         QCOMPARE(stack->currentWidget(),replacement);
+        // 启动即创建：导入、地图、收藏历史、离线数据、设置（+ 语音）；算法与组件预览首次打开时才创建。
 #ifdef P1_VOICE_AVAILABLE
         QCOMPARE(stack->count(),6);
 #else
         QCOMPARE(stack->count(),5);
 #endif
+        QVERIFY(!window_->findChild<QWidget*>("algorithmsPage"));
+        QVERIFY(window_->setCurrentPage("algorithms"));
+        QVERIFY(window_->findChild<QWidget*>("algorithmsPage"));
+        QVERIFY(window_->setCurrentPage("import"));
         QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
         QVERIFY(oldPage.isNull());
         QVERIFY(window_->registerPage("map","地图模块","测试注册",new QWidget));

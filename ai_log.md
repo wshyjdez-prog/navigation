@@ -55,6 +55,7 @@
 | 49 | 5 | Codex 桌面应用 | 具体模型及应用版本未记录 | 桌面对话、完整读取项目 README/规则、核对 Navit `a27e0ab` 源码、本机代码编辑、Windows Qt 6.12 独立冒烟编译测试、Git 差异检查 | 第四次作业 LinuxRenderer：Navit 显示顺序/单帧结构对齐、瓦片/路线/标记裁剪、明暗导航卡、内存统计、分进程基准与 Linux 截图/录屏脚本；统一 Ubuntu 与 Navit 性能比较如实记为受阻 |
 | 50 | 2 | DeepSeek Harness（Web GUI） | deepseek-flash；应用版本未记录 | 桌面对话、本机代码编辑（本轮宿主终端不可用，未构建、未测试） | StorageAdapter 增补：G7 离线包下载/版本比对/文件级增量更新/断点续传、`AsyncStorageService` 异步层、CLI `available/check/update` |
 | 51 | 3 | Codex 桌面应用 | 具体模型及应用版本未记录 | 本机源码编辑、VirtualBox Ubuntu Release 构建与测试 | C 方案生产接入、目录租约、压力测试及第四次作业回归 |
+| 52 | 1 | Claude Code（Claude 桌面应用 Code 标签页） | Claude Opus 5.5（claude-opus-5-5）；应用版本未记录 | 桌面对话、本机代码编辑、本机 Ubuntu 24.04.5 构建/CTest/Release 安装验证、启动基准（本组前后与 Navit 0.5.7）、offscreen 截图 | 第四次作业：收藏历史/离线数据页与持久偏好、语音控制接入地图导航、启动性能与 Navit 对标、发布构建修复、用户手册/API 文档汇总 |
 
 ## 1. AI使用详情
 
@@ -2486,3 +2487,34 @@ AI回答：(关键片段) “C、Guard 和 Worker 已通过 Ubuntu Release 编�
 
 对本组的实际价值：将批量 CLI、常驻 Worker 与持久资源租约整理为同一可构建和复验的交付候选。详细结果及限制见本地 `out/stage05/`。
 后续同一任务在基于固定 main 的独立本地分支核验交付补丁，完成安装态两条 FMM 业务路径和正常停退验收。通过 GitHub 个人交付分支提供正式安装说明、FMM 关键数据与可复算的 Navit 对标数据。完整内部验收记录留在本地项目归档。
+
+
+### 对话 52：1 号第四次作业——最终集成、用户系统、语音完善与启动性能
+
+对话编号：52（组员 1；记录 ID：`20261218-member1-final-01`）
+
+日期：2026-12-18（Asia/Shanghai）。
+
+场景：第四次（最后一次）作业 1 号部分：用户页面（收藏/历史/偏好经 2 号接口本地存储）、离线数据页（用户选择“1 号接入（Recommended）”，跨模块使用 2 号公开接口）、语音控制完善、启动性能与 Navit 对标、发布构建与安装、README/用户手册/API 文档汇总；用户授权“提交并推送 main”。
+
+工具：Claude Code（Claude 桌面应用 Code 标签页）；模型 Claude Opus 5.5（claude-opus-5-5）；应用版本未记录。
+
+提示词：
+
+```text
+拉取最新的项目，完成我作为组员1的最后一次作业。
+```
+
+AI回答：（关键片段，摘自交付说明与对标报告）
+
+> 新增两个页面、用户数据库与启动恢复后，窗口出现不退化；恢复在首帧之后进行，约 0.3 s 出现真实路网。
+
+> 启动到窗口可见本组慢约 107 ms（中位 158 vs 51 ms）……恢复湖北地图后内存约 266 MiB，Navit 35 MiB，不是同一工作量。
+
+> `DriveNavigationController` 把地图页的 `SimulatedDrive` 以 4 号 `NavigationController` 契约交给语音桥……避免第二个状态机。
+
+我的理解：待用户自己填写。
+
+是否采用，以及原因：已实现并提交到 main（提交信息见 Git 历史）；采用原因待用户自己填写。
+
+对本组的实际价值：完成 1 号第 4 次作业的用户页面、离线数据界面、语音控制与启动性能，统一 Ubuntu 全量 CTest 37/37、安装态冒烟通过；修复 `BUILD_TESTING=OFF` 发布构建链接失败（4 号 CMake）；测试不再写入真实用户数据；Navit 启动对标 `NAVIT-20261218-1-startup-user-01` 记录了领先/落后与未测项。详见 [1 号第 4 次作业说明](docs/assignment-4-member1-final.md)。限制：真人语音、冷缓存启动、演示视频未完成。

@@ -81,6 +81,7 @@ void Theme::apply(QApplication& app) {
         QFrame[flat="true"] { background: @raised; border: 1px solid @border; border-radius: 12px; }
         QLabel[badge="info"] { color: @info; background: @infoBg; border-radius: 8px; padding: 5px 10px; font-size: 12px; }
         QLabel[badge="warning"] { color: @warning; background: @warningBg; border-radius: 8px; padding: 5px 10px; font-size: 12px; }
+        QLabel[badge="error"] { color: @error; background: @errorBg; border-radius: 8px; padding: 5px 10px; font-size: 12px; }
         QLabel[badge="success"] { color: @success; background: @successBg; border-radius: 8px; padding: 5px 10px; font-size: 12px; }
         QPushButton { background: @raised; border: 1px solid @control; border-radius: 12px;
             min-height: 42px; padding: 0 18px; font-weight: 500; }
@@ -90,6 +91,8 @@ void Theme::apply(QApplication& app) {
         QPushButton[variant="primary"] { background: @primary; color: @onPrimary; border-color: @primary; }
         QPushButton[variant="primary"]:hover { background: @primaryHover; }
         QPushButton[variant="primary"]:pressed { background: @primaryPressed; }
+        QPushButton[variant="danger"] { color: @error; background: transparent; border-color: transparent; min-height: 36px; padding: 0 12px; }
+        QPushButton[variant="danger"]:hover { background: @errorBg; }
         QPushButton:disabled { color: @disabled; background: @surface; border-color: @border; }
         QPushButton[nav="true"] { text-align: left; border: 3px solid transparent; min-height: 42px; padding: 0 12px; background: transparent; }
         QPushButton[nav="true"]:hover { background: @hover; }
@@ -125,8 +128,8 @@ void Theme::apply(QApplication& app) {
     const QList<QPair<QString, QString>> substitutions = {
         {"primaryPressed", c.primaryPressed}, {"primaryHover", c.primaryHover}, {"onPrimary", c.onPrimary},
         {"placeholder", c.placeholder}, {"secondary", c.secondary}, {"disabled", c.disabled},
-        {"successBg", c.successBg}, {"warningBg", c.warningBg}, {"infoBg", c.infoBg},
-        {"success", c.success}, {"warning", c.warning}, {"info", c.info},
+        {"errorBg", c.errorBg}, {"successBg", c.successBg}, {"warningBg", c.warningBg}, {"infoBg", c.infoBg},
+        {"error", c.error}, {"success", c.success}, {"warning", c.warning}, {"info", c.info},
         {"selected", c.selected}, {"surface", c.surface}, {"canvas", c.canvas}, {"raised", c.raised},
         {"primary", c.primary}, {"control", c.control}, {"border", c.border}, {"hover", c.hover},
         {"focus", c.focus}, {"text", c.text}

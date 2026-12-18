@@ -83,13 +83,18 @@ public:
         connect(pickEnd,&QPushButton::clicked,this,[this]{flow_->beginMapPick(false);});
         connect(flow_,&app::NavigationWorkflow::endpointSelected,this,[this](bool start,QPointF p){
             (start?startLat_:endLat_)->setValue(p.y());(start?startLon_:endLon_)->setValue(p.x());});
-        connect(flow_,&app::NavigationWorkflow::changed,this,[this,cancel,load,replay,pause,stop]{status_->setText(flow_->status());metrics_->setText(flow_->metrics());
+        // 1 号（第 4 次作业，启动优化）：本页改为首次打开时才创建，创建时按工作流当前状态初始化一次。
+        if(flow_->startPoint()){startLat_->setValue(flow_->startPoint()->y());startLon_->setValue(flow_->startPoint()->x());}
+        if(flow_->endPoint()){endLat_->setValue(flow_->endPoint()->y());endLon_->setValue(flow_->endPoint()->x());}
+        auto syncState=[this,cancel,load,replay,pause,stop]{status_->setText(flow_->status());metrics_->setText(flow_->metrics());
             route_->setEnabled(!flow_->busy()&&bool(flow_->state().network));match_->setEnabled(route_->isEnabled());cancel->setEnabled(flow_->busy());load->setEnabled(!flow_->busy()&&!entries_.isEmpty());
             const auto& live=flow_->liveNavigation();
             replay->setEnabled(!flow_->busy()&&flow_->state().route.size()>=2);
             pause->setEnabled(live.active);stop->setEnabled(live.active);
-            pause->setText(live.paused?QStringLiteral("恢复导航"):QStringLiteral("暂停导航"));});
+            pause->setText(live.paused?QStringLiteral("恢复导航"):QStringLiteral("暂停导航"));};
+        connect(flow_,&app::NavigationWorkflow::changed,this,syncState);
         cancel->setEnabled(false);route_->setEnabled(false);match_->setEnabled(false);load->setEnabled(false);
+        syncState();
         connect(this,&Controls::catalogReady,load,[load](bool ready){load->setEnabled(ready);});this->refresh();
     }
     ~Controls() override {if(catalog_)catalog_->waitForFinished();}

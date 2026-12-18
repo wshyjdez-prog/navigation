@@ -1,0 +1,36 @@
+## navit-window (samples 20)
+  windowMs: n=20 median=51.1 p95=67.7 min=40.0 max=81.0
+  rssKiB: n=20 median=35584.0 p95=35632.0 min=35472.0 max=35660.0
+  peakRssKiB: n=20 median=35584.0 p95=35632.0 min=35472.0 max=35660.0
+  failures: 0
+## p1-baseline-window (samples 20)
+  windowMs: n=20 median=162.2 p95=185.9 min=150.1 max=186.7
+  rssKiB: n=20 median=104396.0 p95=104668.0 min=104196.0 max=105248.0
+  peakRssKiB: n=20 median=105498.0 p95=105952.0 min=105236.0 max=105964.0
+  failures: 0
+## p1-internal-norestore (samples 20)
+  firstFrameMs: n=20 median=234.1 p95=245.4 min=224.8 max=253.0
+  windowConstructedMs: n=20 median=115.6 p95=124.3 min=111.4 max=124.8
+  qtReadyMs: n=20 median=62.1 p95=69.2 min=59.2 max=70.4
+  restoredMapFrameMs: n=0
+  restoredMapCompleteMs: n=0
+  peakRssKiB: n=20 median=205138.0 p95=205264.0 min=204968.0 max=205280.0
+  failures: 0
+## p1-internal-restore (samples 20)
+  firstFrameMs: n=20 median=190.8 p95=198.0 min=181.4 max=211.4
+  windowConstructedMs: n=20 median=117.2 p95=122.7 min=112.7 max=126.1
+  qtReadyMs: n=20 median=64.0 p95=71.3 min=60.2 max=72.3
+  restoredMapFrameMs: n=20 median=295.5 p95=309.9 min=224.0 max=311.6
+  restoredMapCompleteMs: n=20 median=485.9 p95=506.1 min=471.9 max=512.5
+  peakRssKiB: n=20 median=279466.0 p95=279792.0 min=275908.0 max=279884.0
+  failures: 0
+## p1-window-norestore (samples 20)
+  windowMs: n=20 median=157.8 p95=189.9 min=142.8 max=192.1
+  rssKiB: n=20 median=106222.0 p95=109860.0 min=105344.0 max=110004.0
+  peakRssKiB: n=20 median=107376.0 p95=109860.0 min=106224.0 max=110004.0
+  failures: 0
+## p1-window-restore (samples 20)
+  windowMs: n=20 median=158.8 p95=176.5 min=140.6 max=179.6
+  rssKiB: n=20 median=272734.0 p95=282820.0 min=267648.0 max=282976.0
+  peakRssKiB: n=20 median=272734.0 p95=282820.0 min=267648.0 max=282976.0
+  failures: 0

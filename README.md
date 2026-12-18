@@ -2,7 +2,7 @@
 
 **组名：Linux 端导航应用开发组（Linux PAL 适配）。**
 
-5 人使用 C++、Qt Widgets / OpenGL ES 和 CMake 开发 Linux 导航应用，集成 A*/HMM，完成渲染、语音、存储、定位四项 PAL 适配，并与 G6 联调。当前已建立第一次作业 Qt Widgets 应用框架源码，Linux 构建与桌面验收状态见 [框架说明](docs/assignment-1-framework.md)；标准 OSM 导入已接入；其他业务模块尚待集成。
+5 人使用 C++、Qt Widgets / OpenGL ES 和 CMake 开发 Linux 导航应用，集成 A*/HMM，完成渲染、语音、存储、定位四项 PAL 适配，并与 G6 联调。当前版本 1.0.0（第 4 次作业完整版）：数据导入、地图导航（A* 规划 + FMM 匹配 + 偏航重算）、本地中文语音、收藏/历史/偏好、离线数据包均已集成到同一程序。使用方法见 [用户手册](docs/user-manual.md)，接口见 [API 文档](docs/api.md)；各次作业的验收状态见下文与 [project.md](project.md)。
 
 ## 第一次作业：应用框架
 
@@ -58,6 +58,18 @@ cmake -S . -B build -DP1_FMM_BACKEND_DIR="$HOME/fmm-backend/bin"
 ## 第四次作业：渲染性能、内存与 Linux 证据
 
 5 号按 Navit `a27e0abef3a317d706ddee52779d114beb3cd377` 的 `graphics_methods`、显示顺序、`draw_mode` 单帧提交和 Qt 图片/路径绘制结构完善 LinuxRenderer：图元按索引排序并裁剪画布外内容，导航覆盖层适配明暗主题，渲染统计新增帧与缓存内存。基准程序按进程分出 P50/P95、等效 FPS、图像内存和 Linux 峰值 RSS；`tools/capture-linux-final.sh` 负责应用截图、地图/导航截图、分进程渲染基准及可选桌面录像。实现映射和复现步骤见 [第四次 LinuxRenderer 交付](docs/assignment-4-renderer-final.md)，对标状态见 [`NAVIT-20261217-5-renderer-final-01`](docs/benchmarks/navit/NAVIT-20261217-5-renderer-final-01.md)。Windows Qt 6.12 代码冒烟已通过；统一 Ubuntu 性能与 Navit 同场景比较仍受阻未测，不填写推测数字。
+
+## 第四次作业：最终集成、用户系统、语音完善与启动性能（1 号）
+
+1 号新增“收藏历史”与“离线数据”两个页面：收藏/历史/偏好经 2 号 `UserStore` 存入本机 SQLite、重启保留；离线包安装、校验、删除与从本地/`file://` 仓库增量更新经 2 号 `AsyncStorageService` 在后台执行。语音可“导航到 + 收藏名”、重新规划、缩放、开关播报，暂停/继续/停止作用于地图页真实导航。启动时首帧后恢复上次地图，非首屏页面延迟创建。Release 构建与安装：
+
+```bash
+cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DP1_FMM_BACKEND_DIR="$HOME/fmm-backend/bin"
+cmake --build build-release -j"$(nproc)"
+cmake --install build-release --prefix "$HOME/p1-navigation"
+```
+
+统一 Ubuntu 上全量 CTest 37/37 通过；启动到窗口可见中位 158 ms（修改前 162 ms，Navit 0.5.7 为 51 ms），见 [`NAVIT-20261218-1-startup-user-01`](docs/benchmarks/navit/NAVIT-20261218-1-startup-user-01.md)。设计、关键函数、跨模块影响与限制见 [1 号第 4 次作业说明](docs/assignment-4-member1-final.md)。
 
 ## 统一开发环境
 

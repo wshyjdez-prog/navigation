@@ -1,0 +1,13 @@
+date: 2026-12-18T14:15:15+08:00
+kernel: 7.0.0-44-generic
+model name	: 13th Gen Intel(R) Core(TM) i7-13620H
+nproc: 8
+Mem:            9938        2753        4178         162        3472        7184
+os: Ubuntu 24.04.5 LTS
+session: wayland DISPLAY=:0 WAYLAND_DISPLAY=wayland-0
+   1536x864      59.94*+
+p1: /home/abt/navigation/build/p1-navigation sha256=e297572bab00975690a48e8d269a34751f852d79f96326ed52a314c928161e07
+baseline: /tmp/claude-1000/s/402005339893/scratchpad/baseline-build/p1-navigation sha256=1051968dff7d1c0cd3ff53941fa7df07286252182a8363bba844e576388000bc
+navit: /home/abt/navit/bin/navit sha256=8a97e31b364fa5f0247a5f2eb5d417497d2c1981651db84e56cfd3de02b3922c version=setting 'NAVIT_PREFIX' to '/home/abt/navit'
+dataset: /home/abt/.local/share/P1Linux/p1-navigation/imports/d08fd759-a0e9-44fe-aa9f-183e20a53580.sqlite bytes=271568896
+runs=20 warmup=3 settle_ms=3000
